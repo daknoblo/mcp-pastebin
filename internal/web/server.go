@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/daknoblo/transfer/internal/agent"
 	"github.com/daknoblo/transfer/internal/ai"
 	"github.com/daknoblo/transfer/internal/config"
 	"github.com/daknoblo/transfer/internal/render"
@@ -36,14 +37,28 @@ type Server struct {
 	log      *slog.Logger
 	index    *template.Template
 	ai       *ai.Client
+	agent    *agent.Service
 }
 
-func New(s *store.Store, cfg config.Config, log *slog.Logger) (http.Handler, error) {
+// Option customizes New.
+type Option func(*Server)
+
+// WithAgent shares the agent upload service with the MCP server, which issues
+// the tickets this server redeems.
+func WithAgent(a *agent.Service) Option { return func(s *Server) { s.agent = a } }
+
+func New(s *store.Store, cfg config.Config, log *slog.Logger, opts ...Option) (http.Handler, error) {
 	index, err := template.ParseFS(assets, "static/index.html")
 	if err != nil {
 		return nil, err
 	}
 	srv := &Server{store: s, config: cfg, renderer: render.New(), log: log, index: index, ai: ai.NewClient()}
+	for _, opt := range opts {
+		opt(srv)
+	}
+	if srv.agent == nil {
+		srv.agent = agent.New(s, cfg, log)
+	}
 	mux := http.NewServeMux()
 	static, err := fs.Sub(assets, "static")
 	if err != nil {
@@ -71,6 +86,11 @@ func New(s *store.Store, cfg config.Config, log *slog.Logger) (http.Handler, err
 	mux.HandleFunc("GET /api/settings/ai", srv.getAI)
 	mux.HandleFunc("PUT /api/settings/ai", srv.putAI)
 	mux.HandleFunc("POST /api/settings/ai/test", srv.testAI)
+	mux.HandleFunc("GET /api/settings/agent", srv.getAgentSettings)
+	mux.HandleFunc("PUT /api/settings/agent", srv.putAgentSettings)
+	if cfg.MCPEnabled {
+		srv.agentRoutes(mux)
+	}
 	mux.HandleFunc("POST /api/title", srv.title)
 	mux.HandleFunc("GET /raw/{id}", srv.raw)
 	mux.HandleFunc("GET /download/{id}", srv.download)
@@ -315,22 +335,33 @@ func (s *Server) addFile(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 201, f)
 }
 
-func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
+// beginChunk validates the chunk headers, applies the upload read deadline and
+// caps the body. done must be deferred by the caller.
+func (s *Server) beginChunk(w http.ResponseWriter, r *http.Request) (offset int64, done func(), ok bool) {
 	offset, err := strconv.ParseInt(r.Header.Get("Upload-Offset"), 10, 64)
 	if err != nil || offset < 0 || r.ContentLength <= 0 || r.ContentLength > config.ChunkSize {
 		s.fail(w, r, 400, "Upload-Offset und Content-Length (maximal 50 MiB) erforderlich", nil)
-		return
+		return 0, nil, false
 	}
-	if err := http.NewResponseController(w).SetReadDeadline(time.Now().Add(s.config.UploadTimeout)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+	rc := http.NewResponseController(w)
+	if err := rc.SetReadDeadline(time.Now().Add(s.config.UploadTimeout)); err != nil && !errors.Is(err, http.ErrNotSupported) {
 		s.fail(w, r, 500, "Upload-Zeitlimit konnte nicht gesetzt werden", err)
-		return
+		return 0, nil, false
 	}
-	defer func() {
-		if err := http.NewResponseController(w).SetReadDeadline(time.Time{}); err != nil && !errors.Is(err, http.ErrNotSupported) {
+	r.Body = http.MaxBytesReader(w, r.Body, config.ChunkSize)
+	return offset, func() {
+		if err := rc.SetReadDeadline(time.Time{}); err != nil && !errors.Is(err, http.ErrNotSupported) {
 			s.log.Error("Upload-Zeitlimit zurücksetzen", "error", err)
 		}
-	}()
-	r.Body = http.MaxBytesReader(w, r.Body, config.ChunkSize)
+	}, true
+}
+
+func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
+	offset, done, ok := s.beginChunk(w, r)
+	if !ok {
+		return
+	}
+	defer done()
 	f, err := s.store.Upload(r.PathValue("id"), r.PathValue("file"), offset, r.ContentLength, r.Body, time.Now())
 	if err != nil {
 		s.storeError(w, r, err)

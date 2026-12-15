@@ -89,7 +89,7 @@
     </section>
 
     <section id="settings-view" hidden>
-      <div class="page-heading"><div><p class="eyebrow">VERWALTEN</p><h1>Einstellungen</h1><p class="muted">Gruppen für die Übersicht und KI-Titelvorschläge.</p></div></div>
+      <div class="page-heading"><div><p class="eyebrow">VERWALTEN</p><h1>Einstellungen</h1><p class="muted">Gruppen für die Übersicht, KI-Titelvorschläge und Datei-Uploads durch Agenten.</p></div></div>
       <div id="groups-card" class="card settings-card">
         <h2 id="gruppen">Gruppen</h2>
         <p class="muted">Einträge lassen sich Gruppen zuordnen, die als Tabs in der Übersicht erscheinen. Beim Löschen einer Gruppe bleiben alle Einträge erhalten und landen in „Ohne Gruppe“.</p>
@@ -110,6 +110,15 @@
         </div>
         <div class="form-actions"><button id="ai-save" class="primary" type="submit">Speichern</button><button id="ai-test" class="secondary" type="button">Verbindung testen</button><button id="ai-remove-key" class="secondary danger" type="button" hidden>API-Key entfernen</button></div>
         <p id="ai-result" class="field-help" role="status" aria-live="polite"></p>
+      </form>
+      <form id="agent-form" class="card settings-card">
+        <h2 id="agenten">Agenten (MCP)</h2>
+        <p class="muted">KI-Agenten können über MCP Einträge lesen und anlegen. Dateien laden sie nicht durch MCP, sondern mit einem Einmal-Ticket in Chunks direkt hoch. Die maximale Dateigröße für diesen Weg stellst du hier ein; die Weboberfläche behält ihr eigenes Limit.</p>
+        <p id="agent-status" class="field-help" role="status"></p>
+        <div class="settings-grid">
+          <div class="wide"><label for="agent-max">Maximale Dateigröße für Agenten-Uploads (MiB)</label><input id="agent-max" type="number" min="1" step="any" inputmode="decimal" required aria-describedby="agent-max-help"><span id="agent-max-help" class="field-help"></span></div>
+        </div>
+        <div class="form-actions"><button id="agent-save" class="primary" type="submit">Limit speichern</button><button id="agent-reset" class="secondary" type="button">Auf Standard zurücksetzen</button></div>
       </form>
     </section>
 

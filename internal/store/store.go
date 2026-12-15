@@ -53,7 +53,10 @@ type Entry struct {
 	Created  time.Time  `json:"created"`
 	Expires  *time.Time `json:"expires,omitempty"`
 	Files    []File     `json:"files"`
-	Deleted  bool       `json:"-"`
+	// Pending marks an agent upload that has not been completed yet; such
+	// entries are swept when their upload ticket is gone.
+	Pending bool `json:"pending,omitempty"`
+	Deleted bool `json:"-"`
 }
 
 // persistedEntry keeps tombstones encrypted too; Deleted is not part of the API.
@@ -466,10 +469,22 @@ func chunkContext(fileID string, n int) string {
 	return fmt.Sprintf("file:%s:chunk:%d", fileID, n)
 }
 
+// ValidFileName reports whether name is a plain file name without a path.
+func ValidFileName(name string) bool {
+	return len(name) > 0 && len(name) <= 1024 && utf8.ValidString(name) &&
+		!strings.ContainsAny(name, "/\\\x00\r\n") && name != "." && name != ".."
+}
+
+func (s *Store) validFile(f File) error {
+	if f.Size < 0 || f.Size > s.maxFile || !ValidFileName(f.Name) {
+		return fmt.Errorf("%w: Dateiname oder Dateigröße ist ungültig (maximal %d Bytes)", ErrInvalid, s.maxFile)
+	}
+	return nil
+}
+
 func (s *Store) AddFile(entryID string, f File, now time.Time) (File, error) {
-	if f.Size < 0 || f.Size > s.maxFile || len(f.Name) == 0 || len(f.Name) > 1024 ||
-		!utf8.ValidString(f.Name) || strings.ContainsAny(f.Name, "/\\\x00\r\n") || f.Name == "." || f.Name == ".." {
-		return File{}, fmt.Errorf("%w: Dateiname oder Dateigröße ist ungültig (maximal %d Bytes)", ErrInvalid, s.maxFile)
+	if err := s.validFile(f); err != nil {
+		return File{}, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -42,6 +42,10 @@ jobs:
       - run: npm test
       - name: Compile static Linux binary
         run: CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o bin/transfer-linux-amd64 ./cmd/transfer
+      - name: Cross-compile transfer-cli for the Macs
+        run: |
+          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -o bin/transfer-cli-darwin-arm64 ./cmd/transfer-cli
+          CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -trimpath -o bin/transfer-cli-darwin-amd64 ./cmd/transfer-cli
       - name: Exercise bind/named volumes, permissions, shutdown and read-only root
         run: |
           docker build --tag transfer:smoke .

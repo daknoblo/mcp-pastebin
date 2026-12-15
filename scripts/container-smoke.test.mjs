@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdtemp, mkdir, readdir, rm, stat, writeFile } from "node:fs/promises";
 import http from "node:http";
+import net from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -101,7 +102,10 @@ test("Compose has one service and requires the environment passphrase", async ()
   });
   const compose = JSON.parse(stdout);
   assert.deepEqual(Object.keys(compose.services), ["transfer"]);
-  assert.deepEqual(compose.services.transfer.environment, { TRANSFER_PASSPHRASE: passphrase });
+  // MCP stays off until the owner puts a token into .env; its port is never published.
+  assert.deepEqual(compose.services.transfer.environment, {
+    TRANSFER_PASSPHRASE: passphrase, TRANSFER_MCP_TOKEN: "", TRANSFER_PUBLIC_URL: "",
+  });
   assert.equal(compose.secrets, undefined);
   assert.equal(compose.services.transfer.labels, undefined);
   assert.equal(compose.services.transfer.stop_grace_period, undefined);
@@ -294,3 +298,124 @@ for (const [storage, readOnly] of [["bind", false], ["bind", true], ["named", fa
     }
   });
 }
+
+async function freePort() {
+  return new Promise((resolvePort, reject) => {
+    const server = net.createServer();
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = server.address();
+      server.close(() => resolvePort(port));
+    });
+  });
+}
+
+test("MCP and the agent upload API do not exist without TRANSFER_MCP_TOKEN", { timeout: 60_000 }, async () => {
+  const name = `transfer-smoke-${randomUUID()}`;
+  try {
+    await docker("run", "--detach", "--name", name, "--publish", "127.0.0.1::8080", "--publish", "127.0.0.1::8102",
+      "--env", `TRANSFER_PASSPHRASE=${passphrase}`, "--env", "TRANSFER_MCP_TOKEN=", image);
+    const container = await inspect(name);
+    const base = await address(container);
+    await ready(name, base);
+    const logs = await docker("logs", name);
+    assert.ok(!logs.includes("MCP aktiv"), logs);
+    const mcpPort = container.NetworkSettings.Ports["8102/tcp"]?.[0]?.HostPort;
+    if (mcpPort) {
+      // Published by this test only: nothing may listen behind it.
+      await assert.rejects(fetch(`http://127.0.0.1:${mcpPort}/mcp`, { method: "POST", signal: AbortSignal.timeout(3000) }));
+    }
+    for (const path of ["init", "complete"]) {
+      const response = await fetch(`${base}/api/agent/uploads/${path}`, { method: "POST", headers });
+      assert.equal(response.status, 404, `agent API reachable without MCP: ${path}`);
+    }
+    const settings = await (await request(base, "/api/settings/agent")).json();
+    assert.equal(settings.mcp_enabled, false);
+    assert.equal(settings.max_upload, 100 * 1024 ** 2);
+  } finally {
+    await docker("rm", "--force", name);
+  }
+});
+
+test("agent flow: MCP tools, prepare_upload and the curl fallback upload into a group", { timeout: 180_000 }, async () => {
+  const name = `transfer-smoke-${randomUUID()}`;
+  const token = randomBytes(32).toString("hex");
+  const webPort = await freePort();
+  const dir = await mkdtemp(join(tmpdir(), "transfer-agent-"));
+  try {
+    await docker("run", "--detach", "--name", name,
+      "--publish", `127.0.0.1:${webPort}:8080`, "--publish", "127.0.0.1::8102",
+      "--env", `TRANSFER_PASSPHRASE=${passphrase}`, "--env", `TRANSFER_MCP_TOKEN=${token}`,
+      "--env", `TRANSFER_PUBLIC_URL=http://127.0.0.1:${webPort}`, image);
+    const container = await inspect(name);
+    const base = `http://127.0.0.1:${webPort}`;
+    await ready(name, base);
+    const mcpUrl = `http://127.0.0.1:${container.NetworkSettings.Ports["8102/tcp"][0].HostPort}/mcp`;
+    const rpc = async (method, params, bearer = token) => {
+      const response = await fetch(mcpUrl, {
+        method: "POST", signal: AbortSignal.timeout(20_000),
+        headers: {
+          "Content-Type": "application/json", Accept: "application/json, text/event-stream",
+          ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}),
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+      });
+      return { status: response.status, body: response.status === 200 ? await response.json() : await response.text() };
+    };
+    const tool = async (toolName, args) => {
+      const { status, body } = await rpc("tools/call", { name: toolName, arguments: args });
+      assert.equal(status, 200);
+      assert.ok(!body.result.isError, JSON.stringify(body.result.content));
+      return body.result.structuredContent;
+    };
+
+    assert.equal((await rpc("tools/list", {}, "")).status, 401);
+    assert.equal((await rpc("tools/list", {}, "x".repeat(64))).status, 401);
+    const listed = (await rpc("tools/list", {})).body.result.tools.map(t => t.name).sort();
+    assert.deepEqual(listed, ["create", "get", "get_file", "list", "list_groups", "prepare_upload", "search"]);
+
+    await json(base, "/api/groups", { name: "Berichte" });
+    const source = "\ufeffzeile eins\r\n\tzeile zwei  \n";
+    const created = await tool("create", { title: "Agent-Notiz", content: source, type: "code", language: "text", group: "Berichte", expires: "7d" });
+    assert.equal(Buffer.from(await (await request(base, `/raw/${created.id}`)).arrayBuffer()).toString("utf8"), source);
+    assert.equal((await tool("get", { id: created.id })).content, source);
+    assert.equal((await tool("search", { query: "agent-notiz", group: "Berichte" })).entries.length, 1);
+
+    const data = randomBytes(50 * 1024 ** 2 + 4097);
+    const file = join(dir, "lokal.bin");
+    await writeFile(file, data);
+    const ticket = await tool("prepare_upload", { filename: "bericht.bin", size: data.length, group: "Berichte", title: "Bericht" });
+    assert.ok(ticket.token.startsWith("tu_"));
+    assert.ok(ticket.curl_script.includes("$TRANSFER_CF_CLIENT_ID"));
+    const script = ticket.curl_script.replace("<PFAD-ZUR-DATEI>", file);
+    const env = { ...process.env, TRANSFER_CF_CLIENT_ID: "smoke-id", TRANSFER_CF_CLIENT_SECRET: "smoke-secret" };
+    const { stdout } = await exec("sh", ["-c", script], { env, timeout: 120_000, maxBuffer: 1 << 20 });
+    assert.ok(!stdout.includes("smoke-secret"));
+    const done = JSON.parse(stdout);
+    assert.equal(done.size, data.length);
+
+    const found = await tool("search", { query: "bericht.bin", group: "Berichte", type: "files" });
+    assert.equal(found.entries.length, 1);
+    assert.equal(found.entries[0].id, done.entry_id);
+    assert.equal(found.entries[0].title, "Bericht");
+    const entry = await (await request(base, `/api/entries/${done.entry_id}`)).json();
+    assert.equal(entry.files.length, 1);
+    assert.equal(entry.files[0].complete, true);
+    const download = Buffer.from(await (await request(base, `/api/entries/${entry.id}/files/${entry.files[0].id}/download`)).arrayBuffer());
+    assert.equal(createHash("sha256").update(download).digest("hex"), createHash("sha256").update(data).digest("hex"));
+
+    // The ticket is single-use.
+    await assert.rejects(exec("sh", ["-c", script], { env, timeout: 60_000 }));
+
+    const logs = await docker("logs", name);
+    for (const secret of [token, ticket.token, "bericht.bin", "Agent-Notiz", "agent-notiz"]) {
+      assert.ok(!logs.includes(secret), `log contains ${secret}`);
+    }
+    assert.ok(logs.includes("MCP-Aufruf") && logs.includes("Agenten-Upload"), logs);
+    await docker("stop", name);
+    assert.equal((await inspect(name)).State.ExitCode, 0);
+  } finally {
+    await docker("rm", "--force", name);
+    await rm(dir, { recursive: true, force: true });
+  }
+});
