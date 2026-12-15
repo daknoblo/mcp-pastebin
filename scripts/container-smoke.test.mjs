@@ -387,9 +387,11 @@ test("agent flow: MCP tools, prepare_upload and the curl fallback upload into a 
     const ticket = await tool("prepare_upload", { filename: "bericht.bin", size: data.length, group: "Berichte", title: "Bericht" });
     assert.ok(ticket.token.startsWith("tu_"));
     assert.ok(ticket.curl_script.includes("$TRANSFER_CF_CLIENT_ID"));
-    const script = ticket.curl_script.replace("<PFAD-ZUR-DATEI>", file);
+    // The documented way to use the fallback: save the script and run it with sh.
+    const scriptFile = join(dir, "upload.sh");
+    await writeFile(scriptFile, ticket.curl_script.replace("<PFAD-ZUR-DATEI>", file), { mode: 0o600 });
     const env = { ...process.env, TRANSFER_CF_CLIENT_ID: "smoke-id", TRANSFER_CF_CLIENT_SECRET: "smoke-secret" };
-    const { stdout } = await exec("sh", ["-c", script], { env, timeout: 120_000, maxBuffer: 1 << 20 });
+    const { stdout } = await exec("sh", [scriptFile], { env, timeout: 120_000, maxBuffer: 1 << 20 });
     assert.ok(!stdout.includes("smoke-secret"));
     const done = JSON.parse(stdout);
     assert.equal(done.size, data.length);
@@ -405,7 +407,7 @@ test("agent flow: MCP tools, prepare_upload and the curl fallback upload into a 
     assert.equal(createHash("sha256").update(download).digest("hex"), createHash("sha256").update(data).digest("hex"));
 
     // The ticket is single-use.
-    await assert.rejects(exec("sh", ["-c", script], { env, timeout: 60_000 }));
+    await assert.rejects(exec("sh", [scriptFile], { env, timeout: 60_000 }));
 
     const logs = await docker("logs", name);
     for (const secret of [token, ticket.token, "bericht.bin", "Agent-Notiz", "agent-notiz"]) {
