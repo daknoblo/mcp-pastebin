@@ -6,11 +6,9 @@ services:
     ports:
       - 127.0.0.1:8101:8080
     environment:
-      TRANSFER_PASSPHRASE: "${TRANSFER_PASSPHRASE:?Passphrase in .env setzen}"
-      # MCP für Agenten (Port 8102 bleibt unveröffentlicht, das mcp-gateway erreicht
-      # http://transfer:8102/mcp über docker_global). Leer = MCP aus.
-      TRANSFER_MCP_TOKEN: "${TRANSFER_MCP_TOKEN:-}"
-      TRANSFER_PUBLIC_URL: "${TRANSFER_PUBLIC_URL:-}"
+      - TRANSFER_PASSPHRASE=${TRANSFER_PASSPHRASE:?in .env setzen}
+      - TRANSFER_MCP_TOKEN=${TRANSFER_MCP_TOKEN:-}
+      - TRANSFER_PUBLIC_URL=${TRANSFER_PUBLIC_URL:-}
     volumes:
       - ./appdata:/appdata
     networks:
