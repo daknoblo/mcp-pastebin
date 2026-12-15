@@ -11,9 +11,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
+	"syscall"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -142,9 +144,27 @@ type Client struct {
 	gate chan struct{}
 }
 
+// refuseSpecialAddress runs on the resolved address at connect time, so it also
+// covers DNS rebinding. Loopback and private networks stay allowed for local
+// model servers, but link-local addresses (cloud metadata services at
+// 169.254.169.254), unspecified and multicast targets are never contacted.
+func refuseSpecialAddress(_, address string, _ syscall.RawConn) error {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return err
+	}
+	ip := net.ParseIP(host)
+	if ip == nil || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() {
+		return errors.New("Zieladresse ist nicht erlaubt")
+	}
+	return nil
+}
+
 func NewClient() *Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.DialContext = (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second, Control: refuseSpecialAddress}).DialContext
 	return &Client{
-		http: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
+		http: &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		}},
 		gate: make(chan struct{}, 2),

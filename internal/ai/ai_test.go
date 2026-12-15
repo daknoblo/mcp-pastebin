@@ -183,3 +183,10 @@ func TestCleanAndFallbackTitles(t *testing.T) {
 		}
 	}
 }
+
+func TestLinkLocalTargetsAreRefused(t *testing.T) {
+	err := NewClient().Ping(context.Background(), Settings{Enabled: true, Provider: ProviderOpenAI, Endpoint: "http://169.254.169.254/v1", Model: "m"})
+	if err == nil || !strings.Contains(err.Error(), "nicht erlaubt") {
+		t.Fatalf("link-local target was not refused: %v", err)
+	}
+}
