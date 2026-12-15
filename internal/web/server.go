@@ -22,6 +22,7 @@ import (
 	"github.com/daknoblo/transfer/internal/agent"
 	"github.com/daknoblo/transfer/internal/ai"
 	"github.com/daknoblo/transfer/internal/config"
+	"github.com/daknoblo/transfer/internal/foundry"
 	"github.com/daknoblo/transfer/internal/render"
 	"github.com/daknoblo/transfer/internal/store"
 	"github.com/daknoblo/transfer/internal/version"
@@ -38,6 +39,11 @@ type Server struct {
 	index    *template.Template
 	ai       *ai.Client
 	agent    *agent.Service
+
+	// foundry is set in Foundry mode (AZURE_RESOURCE_ID); foundryErr explains an unusable setup.
+	foundry    *foundry.Client
+	foundryErr error
+	foundryOpt []foundry.Option
 }
 
 // Option customizes New.
@@ -46,6 +52,11 @@ type Option func(*Server)
 // WithAgent shares the agent upload service with the MCP server, which issues
 // the tickets this server redeems.
 func WithAgent(a *agent.Service) Option { return func(s *Server) { s.agent = a } }
+
+// WithFoundryOptions passes options (test endpoints) to the Foundry client.
+func WithFoundryOptions(opts ...foundry.Option) Option {
+	return func(s *Server) { s.foundryOpt = opts }
+}
 
 func New(s *store.Store, cfg config.Config, log *slog.Logger, opts ...Option) (http.Handler, error) {
 	index, err := template.ParseFS(assets, "static/index.html")
@@ -56,6 +67,16 @@ func New(s *store.Store, cfg config.Config, log *slog.Logger, opts ...Option) (h
 	for _, opt := range opts {
 		opt(srv)
 	}
+	if srv.config.AzureResourceID != "" {
+		srv.foundry, srv.foundryErr = foundry.New(foundry.Identity{
+			ResourceID: cfg.AzureResourceID, TenantID: cfg.AzureTenantID, ClientID: cfg.AzureClientID,
+			ClientSecret: cfg.AzureClientSecret, EndpointOverride: cfg.AzureEndpoint,
+		}, srv.foundryOpt...)
+		if srv.foundryErr != nil {
+			log.Warn("Foundry-Modus nicht nutzbar; KI-Titel fallen auf die lokale Ableitung zurück", "error", srv.foundryErr)
+		}
+	}
+	srv.config.AzureClientSecret = ""
 	if srv.agent == nil {
 		srv.agent = agent.New(s, cfg, log)
 	}
@@ -86,6 +107,7 @@ func New(s *store.Store, cfg config.Config, log *slog.Logger, opts ...Option) (h
 	mux.HandleFunc("GET /api/settings/ai", srv.getAI)
 	mux.HandleFunc("PUT /api/settings/ai", srv.putAI)
 	mux.HandleFunc("POST /api/settings/ai/test", srv.testAI)
+	mux.HandleFunc("POST /api/settings/ai/deployments", srv.refreshDeployments)
 	mux.HandleFunc("GET /api/settings/agent", srv.getAgentSettings)
 	mux.HandleFunc("PUT /api/settings/agent", srv.putAgentSettings)
 	if cfg.MCPEnabled {

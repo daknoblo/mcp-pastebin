@@ -60,6 +60,13 @@ unchanged, and redirects are refused so it cannot be forwarded to another host.
 The endpoint is chosen by the owner, so loopback and private networks (local
 model servers) are allowed, but link-local, unspecified and multicast targets
 (e.g. cloud metadata at 169.254.169.254) are refused at connect time.
+With `AZURE_RESOURCE_ID` set (Foundry mode, `internal/foundry`) the connection comes from
+the environment instead: a client-credentials token per scope (ARM, Cognitive Services; cached
+until shortly before expiry) authorizes the ARM metadata calls (endpoint, paginated deployments)
+and the chat request. Only the on/off switch and the chosen deployment are stored (next to the
+untouched manual fields). A pinned `AZURE_ENDPOINT` must match the endpoints the resource reports,
+and the token is never sent to hosts other than ARM and that endpoint; error texts are derived
+from status codes only, never from remote bodies.
 A request sends a system prompt plus at most the first 4,000 characters of the
 content, has a 10-second timeout and at most two run concurrently. Content is
 never logged. When no endpoint is configured, it is busy, times out or fails, a

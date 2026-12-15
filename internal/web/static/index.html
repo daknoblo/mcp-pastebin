@@ -17,7 +17,7 @@
     <span class="private-badge"><span aria-hidden="true">●</span> Privat &amp; verschlüsselt</span>
     <nav aria-label="Hauptnavigation">
       <a href="/" id="nav-list">Alle Einträge</a>
-      <a href="/einstellungen" id="nav-settings" class="icon-link" aria-label="Einstellungen" title="Einstellungen"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h0a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h0a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v0a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></a>
+      <a href="/einstellungen" id="nav-settings" class="icon-link" title="Einstellungen: KI, Gruppen, Agenten"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h0a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h0a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v0a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span class="icon-link-text">Einstellungen</span></a>
       <button id="nav-new" class="primary" type="button">+ Neuer Eintrag</button>
     </nav>
   </header>
@@ -34,7 +34,13 @@
         <label>Sortieren nach<select id="sort"><option value="created">Erstelldatum</option><option value="expires">Ablaufdatum</option><option value="size">Größe</option><option value="type">Typ</option></select></label>
         <label>Reihenfolge<select id="order"><option value="desc">Absteigend</option><option value="asc">Aufsteigend</option></select></label>
       </div>
-      <nav id="group-tabs" class="tabs" aria-label="Gruppen" hidden></nav>
+      <nav id="group-tabs" class="tabs" aria-label="Gruppen">
+        <span id="group-add" class="tab-add">
+          <button id="group-add-open" class="tab tab-add-open" type="button" aria-label="Neue Gruppe" title="Neue Gruppe">+</button>
+          <form id="group-add-form" class="tab tab-add-form" autocomplete="off" hidden><input id="group-add-input" maxlength="60" placeholder="Gruppenname" aria-label="Name der neuen Gruppe" aria-describedby="group-add-msg" enterkeyhint="done" autocomplete="off" spellcheck="false"><button class="tab-add-submit" type="submit" aria-label="Gruppe anlegen" title="Gruppe anlegen">✓</button></form>
+        </span>
+      </nav>
+      <p id="group-add-msg" class="tab-add-msg" role="alert" hidden></p>
       <div class="list-meta"><label><input id="select-all" type="checkbox"> Alle auswählen</label><span id="entry-count" class="muted">Wird geladen …</span><div class="list-actions"><select id="move-group" aria-label="In Gruppe verschieben" disabled></select><button id="delete-selected" type="button" class="danger secondary" disabled>Auswahl löschen</button></div></div>
       <div id="entries" class="entries" aria-live="polite"></div>
       <div id="empty" class="empty card" hidden><div class="empty-icon" aria-hidden="true">↗</div><h2>Platz für deine nächste Idee.</h2><p>Noch keine passenden Einträge. Lege Text, Code oder Dateien ab.</p><button id="empty-new" type="button" class="primary">Ersten Eintrag erstellen</button></div>
@@ -45,7 +51,7 @@
       <form id="create-form" class="card composer">
         <div class="title-row">
           <label for="title">Titel <span class="muted">(optional)</span></label>
-          <div class="title-input"><input id="title" maxlength="256" placeholder="Worum geht es?"><button id="title-regenerate" class="secondary" type="button" title="Titel aus dem Inhalt neu erzeugen">Neu erzeugen</button></div>
+          <div class="title-input"><input id="title" maxlength="256" placeholder="Worum geht es?"><button id="title-regenerate" class="secondary" type="button" title="Titel aus dem Inhalt neu erzeugen">Neu erzeugen</button><a id="ai-setup" class="ai-setup" href="/einstellungen#ki" target="_blank" rel="noopener" title="Öffnet die KI-Einstellungen in einem neuen Tab" hidden>KI einrichten</a></div>
           <button id="import-source" class="secondary" type="button">Textdatei einlesen</button><input id="source-file" type="file" hidden>
           <span id="title-status" class="field-help" role="status" aria-live="polite"></span>
         </div>
@@ -89,28 +95,37 @@
     </section>
 
     <section id="settings-view" hidden>
-      <div class="page-heading"><div><p class="eyebrow">VERWALTEN</p><h1>Einstellungen</h1><p class="muted">Gruppen für die Übersicht, KI-Titelvorschläge und Datei-Uploads durch Agenten.</p></div></div>
-      <div id="groups-card" class="card settings-card">
-        <h2 id="gruppen">Gruppen</h2>
-        <p class="muted">Einträge lassen sich Gruppen zuordnen, die als Tabs in der Übersicht erscheinen. Beim Löschen einer Gruppe bleiben alle Einträge erhalten und landen in „Ohne Gruppe“.</p>
-        <form id="group-form" class="inline-form"><label class="grow">Neue Gruppe<input id="group-name" maxlength="60" placeholder="z. B. Arbeit" autocomplete="off"></label><button class="primary" type="submit">Gruppe anlegen</button></form>
-        <div id="group-list" class="group-list"></div>
-      </div>
+      <div class="page-heading"><div><p class="eyebrow">VERWALTEN</p><h1>Einstellungen</h1><p class="muted">KI-Titelvorschläge, Gruppen und Datei-Uploads durch Agenten.</p></div></div>
+      <nav class="section-nav" aria-label="Abschnitte der Einstellungen"><a href="#ki" data-section="ki">KI</a><a href="#gruppen" data-section="gruppen">Gruppen</a><a href="#agenten" data-section="agenten">Agenten (MCP)</a></nav>
       <form id="ai-form" class="card settings-card">
-        <h2>KI-Titelvorschläge</h2>
+        <h2 id="ki">KI-Titelvorschläge</h2>
         <p class="muted">Beim Einfügen oder Einlesen von Text schlägt Transfer einen Kurztitel vor. Ohne KI wird der Titel lokal aus der ersten sinnvollen Zeile abgeleitet.</p>
         <p class="privacy-note"><strong>Datenschutz:</strong> Ist ein Endpunkt aktiv, werden die ersten ca. 4.000 Zeichen des Inhalts zur Titelerzeugung vom Server an diesen Endpunkt gesendet. Der Browser spricht nie direkt mit dem Endpunkt. Inhalte werden nicht protokolliert.</p>
         <label class="check"><input id="ai-enabled" type="checkbox"> KI-Titelvorschläge aktivieren</label>
-        <div class="settings-grid">
+        <div id="ai-manual" class="settings-grid">
           <label>Provider<select id="ai-provider"><option value="openai">OpenAI-kompatibel</option><option value="azure">Azure OpenAI</option><option value="foundry">Azure AI Foundry</option></select></label>
           <div class="wide"><label for="ai-endpoint">Endpunkt-URL</label><input id="ai-endpoint" type="url" maxlength="2048" autocomplete="off" spellcheck="false" aria-describedby="ai-endpoint-help"><span id="ai-endpoint-help" class="field-help"></span></div>
           <label>Modell / Deployment<input id="ai-model" maxlength="200" autocomplete="off" spellcheck="false"></label>
           <label id="ai-version-label">API-Version<input id="ai-version" maxlength="40" autocomplete="off" spellcheck="false"></label>
           <div class="wide"><label for="ai-key">API-Key</label><input id="ai-key" type="password" maxlength="4096" autocomplete="new-password" spellcheck="false" aria-describedby="ai-key-help"><span id="ai-key-help" class="field-help"></span></div>
         </div>
-        <div class="form-actions"><button id="ai-save" class="primary" type="submit">Speichern</button><button id="ai-test" class="secondary" type="button">Verbindung testen</button><button id="ai-remove-key" class="secondary danger" type="button" hidden>API-Key entfernen</button></div>
+        <div id="ai-foundry" hidden>
+          <p id="foundry-error" class="privacy-note foundry-error" role="alert" hidden></p>
+          <div class="settings-grid">
+            <div class="wide"><label for="foundry-resource">Azure-Ressource</label><input id="foundry-resource" class="locked" readonly aria-describedby="foundry-resource-help"><span id="foundry-resource-help" class="field-help">Über die Umgebungsvariable AZURE_RESOURCE_ID festgelegt und hier nicht änderbar. Anmeldung per Service Principal (AZURE_TENANT_ID, AZURE_CLIENT_ID, AZURE_CLIENT_SECRET).</span></div>
+            <div class="wide"><label for="foundry-endpoint">Endpunkt</label><input id="foundry-endpoint" class="locked" readonly aria-describedby="foundry-endpoint-help"><span id="foundry-endpoint-help" class="field-help"></span></div>
+            <div class="wide"><label for="foundry-deployment">Deployment</label><div class="deployment-row"><select id="foundry-deployment" aria-describedby="foundry-deployment-help"></select><button id="foundry-refresh" class="secondary" type="button">Deployments aktualisieren</button></div><span id="foundry-deployment-help" class="field-help"></span></div>
+          </div>
+        </div>
+        <div id="ai-actions" class="form-actions"><button id="ai-save" class="primary" type="submit">Speichern</button><button id="ai-test" class="secondary" type="button">Verbindung testen</button><button id="ai-remove-key" class="secondary danger" type="button" hidden>API-Key entfernen</button></div>
         <p id="ai-result" class="field-help" role="status" aria-live="polite"></p>
       </form>
+      <div id="groups-card" class="card settings-card">
+        <h2 id="gruppen">Gruppen</h2>
+        <p class="muted">Neue Gruppen legst du direkt in der Tab-Leiste der Übersicht mit „+“ an; hier benennst du sie um oder löschst sie. Einträge lassen sich Gruppen zuordnen, die als Tabs in der Übersicht erscheinen. Beim Löschen einer Gruppe bleiben alle Einträge erhalten und landen in „Ohne Gruppe“.</p>
+        <form id="group-form" class="inline-form"><label class="grow">Neue Gruppe<input id="group-name" maxlength="60" placeholder="z. B. Arbeit" autocomplete="off"></label><button class="primary" type="submit">Gruppe anlegen</button></form>
+        <div id="group-list" class="group-list"></div>
+      </div>
       <form id="agent-form" class="card settings-card">
         <h2 id="agenten">Agenten (MCP)</h2>
         <p class="muted">KI-Agenten können über MCP Einträge lesen und anlegen. Kleine Dateien (bis 512 KiB) laden sie direkt durch MCP hoch, größere mit einem Einmal-Ticket und curl in Chunks, an MCP vorbei. Die maximale Dateigröße für Agenten-Uploads stellst du hier ein; die Weboberfläche behält ihr eigenes Limit.</p>

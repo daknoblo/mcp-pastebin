@@ -79,6 +79,8 @@ async function openNew() {
   await refreshGroups();
   fillGroupSelect($("group"), currentGroup(), "Ohne Gruppe");
   $("title").focus();
+  // A missing AI setup is pointed out next to "Neu erzeugen"; a failing lookup stays silent.
+  api("/api/settings/ai").then(ai => { $("ai-setup").hidden = ai.ready; }).catch(() => {});
 }
 async function route() {
   const params = new URLSearchParams(location.search);
@@ -169,9 +171,8 @@ async function loadList() {
 
 function renderTabs(data, active) {
   const tabs = $("group-tabs");
-  tabs.hidden = data.groups.length === 0;
-  tabs.replaceChildren();
-  if (tabs.hidden) return;
+  // The "+" control stays in place (and keeps focus while typing); only the links are replaced.
+  tabs.querySelectorAll("a.tab").forEach(tab => tab.remove());
   const defs = [{ key: "", label: "Alle", count: data.total }, ...data.groups.map(g => ({ key: g.id, label: g.name, count: g.count }))];
   if (data.ungrouped > 0 || active === "ohne") defs.push({ key: "ohne", label: "Ohne Gruppe", count: data.ungrouped });
   for (const def of defs) {
@@ -186,11 +187,52 @@ function renderTabs(data, active) {
       history.pushState({}, "", groupURL(def.key));
       loadList().catch(handleError);
     });
-    tabs.append(tab);
+    $("group-add").before(tab);
   }
-  const manage = element("a", "tab tab-manage", "+ Gruppen verwalten");
-  manage.href = "/einstellungen#gruppen";
-  tabs.append(manage);
+}
+
+function groupAddMessage(text) {
+  $("group-add-msg").textContent = text;
+  $("group-add-msg").hidden = !text;
+}
+function openGroupAdd() {
+  groupAddMessage("");
+  $("group-add-open").hidden = true;
+  $("group-add-form").hidden = false;
+  $("group-add-input").focus();
+  $("group-add").scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+function closeGroupAdd(focusButton = false) {
+  $("group-add-input").value = "";
+  $("group-add-input").readOnly = false;
+  $("group-add-form").hidden = true;
+  $("group-add-open").hidden = false;
+  groupAddMessage("");
+  if (focusButton) $("group-add-open").focus();
+}
+let groupAddBusy = false;
+// Creates the group in place: the tab bar is refreshed without leaving the overview,
+// so search, sorting and the active tab stay as they are.
+async function submitGroupAdd() {
+  if (groupAddBusy) return;
+  const input = $("group-add-input");
+  const name = input.value.trim().replace(/\s+/g, " ");
+  if (!name) return groupAddMessage("Bitte einen Namen eingeben.");
+  if (groups.some(g => g.name.toLowerCase() === name.toLowerCase())) return groupAddMessage(`Die Gruppe „${name}“ gibt es schon.`);
+  groupAddBusy = true;
+  input.readOnly = true;
+  try {
+    const created = await api("/api/groups", { method: "POST", body: { name } });
+    closeGroupAdd(true);
+    notice(`Gruppe „${created.name}“ wurde angelegt.`);
+    await loadList();
+  } catch (error) {
+    input.readOnly = false;
+    groupAddMessage(error.message.replace(/^ungültige Eingabe: /, ""));
+    input.focus();
+  } finally {
+    groupAddBusy = false;
+  }
 }
 
 function setFormat() {
@@ -480,8 +522,14 @@ function applyProvider() {
   $("ai-model").placeholder = hint.model;
   $("ai-version-label").hidden = $("ai-provider").value !== "azure";
 }
+let aiMode = "manual";
 function renderAI(ai) {
+  aiMode = ai.mode;
   $("ai-enabled").checked = ai.enabled;
+  $("ai-manual").hidden = ai.mode === "foundry";
+  $("ai-foundry").hidden = ai.mode !== "foundry";
+  if (ai.mode === "foundry") return renderFoundry(ai.foundry);
+  $("ai-test").disabled = false;
   $("ai-provider").value = ai.provider;
   $("ai-endpoint").value = ai.endpoint;
   $("ai-model").value = ai.model;
@@ -492,7 +540,50 @@ function renderAI(ai) {
   $("ai-remove-key").hidden = !ai.key_set;
   applyProvider();
 }
+function renderFoundry(foundry) {
+  $("ai-remove-key").hidden = true;
+  $("foundry-resource").value = foundry.resource_id;
+  $("foundry-error").textContent = foundry.error || "";
+  $("foundry-error").hidden = !foundry.error;
+  $("foundry-refresh").disabled = $("ai-test").disabled = Boolean(foundry.error);
+  renderFoundryOptions(foundry, foundry.deployment);
+}
+// Rebuilds endpoint and deployment choice; "keep" is the deployment to select (if it exists).
+function renderFoundryOptions(foundry, keep) {
+  $("foundry-endpoint").value = foundry.endpoint;
+  $("foundry-endpoint").placeholder = "Wird mit „Deployments aktualisieren“ aus Azure ermittelt";
+  $("foundry-endpoint-help").textContent = foundry.endpoint_pinned
+    ? "Über die Umgebungsvariable AZURE_ENDPOINT festgelegt und hier nicht änderbar."
+    : "Aus den Metadaten der Azure-Ressource ermittelt (nur lesend). Mit AZURE_ENDPOINT lässt er sich festlegen.";
+  const select = $("foundry-deployment");
+  select.replaceChildren(Object.assign(element("option", "", "– Deployment wählen –"), { value: "" }));
+  const known = new Set();
+  for (const deployment of foundry.deployments) {
+    known.add(deployment.name);
+    const label = deployment.usable ? deployment.name : `${deployment.name} (nicht geeignet: ${deployment.reason})`;
+    const option = Object.assign(element("option", "", label), { value: deployment.name, disabled: !deployment.usable });
+    select.append(option);
+  }
+  if (keep && !known.has(keep)) select.append(Object.assign(element("option", "", `${keep} (gespeichert, noch nicht bestätigt)`), { value: keep }));
+  select.value = keep || "";
+  $("foundry-deployment-help").textContent = foundry.refreshed_at
+    ? `Zuletzt ermittelt: ${date(foundry.refreshed_at)}. Benötigt die Rolle „Reader“ auf der Ressource.`
+    : "Noch nicht ermittelt. „Deployments aktualisieren“ lädt die Liste aus Azure (Rolle „Reader“ auf der Ressource).";
+}
+async function refreshDeployments() {
+  const keep = $("foundry-deployment").value;
+  $("ai-result").textContent = "Deployments werden ermittelt …";
+  $("foundry-refresh").disabled = true;
+  try {
+    const result = await api("/api/settings/ai/deployments", { method: "POST" });
+    $("ai-result").textContent = result.message;
+    if (result.ai.foundry) renderFoundryOptions(result.ai.foundry, keep);
+  } finally {
+    $("foundry-refresh").disabled = false;
+  }
+}
 function aiBody(extra = {}) {
+  if (aiMode === "foundry") return { enabled: $("ai-enabled").checked, deployment: $("foundry-deployment").value };
   return {
     enabled: $("ai-enabled").checked, provider: $("ai-provider").value, endpoint: $("ai-endpoint").value,
     model: $("ai-model").value, api_version: $("ai-version").value, api_key: $("ai-key").value, ...extra,
@@ -555,7 +646,10 @@ async function loadSettings() {
   renderAI(ai);
   renderAgent(agent);
   $("ai-result").textContent = "";
-  if (location.hash === "#gruppen") $("gruppen").scrollIntoView();
+  const section = location.hash.slice(1);
+  if (["ki", "gruppen", "agenten"].includes(section)) $(section).scrollIntoView();
+  // The first visit in Foundry mode reads the deployments from Azure on its own.
+  if (ai.mode === "foundry" && !ai.foundry.error && !ai.foundry.refreshed_at) await refreshDeployments().catch(handleError);
 }
 
 async function start() {
@@ -625,6 +719,19 @@ async function start() {
     currentEntry.group_id = updated.group_id;
     notice("Gruppe wurde geändert.");
   }));
+  $("group-add-open").addEventListener("click", openGroupAdd);
+  $("group-add-form").addEventListener("submit", task(async event => {
+    event.preventDefault();
+    await submitGroupAdd();
+  }));
+  $("group-add-input").addEventListener("keydown", event => {
+    if (event.key === "Escape") { event.preventDefault(); closeGroupAdd(true); }
+  });
+  $("group-add-input").addEventListener("input", () => groupAddMessage(""));
+  // Leaving the field empty cancels; typed text is kept so a tap elsewhere never loses it.
+  $("group-add-input").addEventListener("blur", () => {
+    if (!groupAddBusy && !$("group-add-input").value.trim()) closeGroupAdd();
+  });
   $("group-form").addEventListener("submit", task(async event => {
     event.preventDefault();
     await api("/api/groups", { method: "POST", body: { name: $("group-name").value } });
@@ -640,10 +747,17 @@ async function start() {
   }));
   $("agent-reset").addEventListener("click", task(() => saveAgentLimit(agentSettings.default_max_upload)));
   $("ai-provider").addEventListener("change", applyProvider);
+  $("foundry-refresh").addEventListener("click", task(refreshDeployments));
+  document.querySelectorAll(".section-nav a").forEach(link => link.addEventListener("click", event => {
+    // Jump within the settings page without re-rendering it (unsaved input stays).
+    event.preventDefault();
+    history.replaceState({}, "", `/einstellungen#${link.dataset.section}`);
+    $(link.dataset.section).scrollIntoView();
+  }));
   $("ai-form").addEventListener("submit", task(async event => {
     event.preventDefault();
     renderAI(await api("/api/settings/ai", { method: "PUT", body: aiBody() }));
-    notice("KI-Einstellungen wurden verschlüsselt gespeichert.");
+    notice(aiMode === "foundry" ? "KI-Einstellungen wurden gespeichert." : "KI-Einstellungen wurden verschlüsselt gespeichert.");
   }));
   $("ai-test").addEventListener("click", task(async () => {
     $("ai-result").textContent = "Verbindung wird geprüft …";

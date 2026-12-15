@@ -43,6 +43,12 @@ type Settings struct {
 	Model      string `json:"model"`
 	APIVersion string `json:"api_version,omitempty"`
 	APIKey     string `json:"api_key,omitempty"`
+	// Deployment is the deployment chosen in Foundry mode; manual fields stay untouched.
+	Deployment string `json:"deployment,omitempty"`
+
+	// Authorize replaces the API key for identity-based access (Foundry mode). It is
+	// set at runtime only and never persisted.
+	Authorize func(*http.Request) error `json:"-"`
 }
 
 // StatusError reports a non-2xx answer without reflecting the remote body.
@@ -58,6 +64,7 @@ func (s Settings) Normalize() (Settings, error) {
 	s.Model = strings.TrimSpace(s.Model)
 	s.APIVersion = strings.TrimSpace(s.APIVersion)
 	s.APIKey = strings.TrimSpace(s.APIKey)
+	s.Deployment = strings.TrimSpace(s.Deployment)
 	if s.Provider == "" {
 		s.Provider = ProviderOpenAI
 	}
@@ -74,7 +81,7 @@ func (s Settings) Normalize() (Settings, error) {
 	if len(s.APIKey) > 4096 || strings.ContainsAny(s.APIKey, "\r\n\x00") {
 		return s, errors.New("Ungültiger API-Key")
 	}
-	if len(s.Model) > 200 || len(s.APIVersion) > 40 {
+	if len(s.Model) > 200 || len(s.APIVersion) > 40 || len(s.Deployment) > 200 {
 		return s, errors.New("Modell oder API-Version ist zu lang")
 	}
 	if !s.Enabled && s.Endpoint == "" && s.Model == "" {
@@ -86,7 +93,7 @@ func (s Settings) Normalize() (Settings, error) {
 	if _, err := s.chatURL(); err != nil {
 		return s, err
 	}
-	if s.Provider != ProviderOpenAI && s.APIKey == "" && s.Enabled {
+	if s.Provider != ProviderOpenAI && s.APIKey == "" && s.Enabled && s.Authorize == nil {
 		return s, errors.New("Für Azure OpenAI und Foundry wird ein API-Key benötigt")
 	}
 	return s, nil
@@ -199,7 +206,11 @@ func (c *Client) complete(ctx context.Context, s Settings, system, user string, 
 		return "", err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if s.APIKey != "" {
+	if s.Authorize != nil {
+		if err := s.Authorize(req); err != nil {
+			return "", err
+		}
+	} else if s.APIKey != "" {
 		if s.Provider == ProviderOpenAI {
 			req.Header.Set("Authorization", "Bearer "+s.APIKey)
 		} else {
