@@ -372,7 +372,7 @@ test("agent flow: MCP tools, prepare_upload and the curl fallback upload into a 
     assert.equal((await rpc("tools/list", {}, "")).status, 401);
     assert.equal((await rpc("tools/list", {}, "x".repeat(64))).status, 401);
     const listed = (await rpc("tools/list", {})).body.result.tools.map(t => t.name).sort();
-    assert.deepEqual(listed, ["create", "get", "get_file", "list", "list_groups", "prepare_upload", "search"]);
+    assert.deepEqual(listed, ["create", "get", "get_file", "list", "list_groups", "prepare_upload", "search", "upload_file"]);
 
     await json(base, "/api/groups", { name: "Berichte" });
     const source = "\ufeffzeile eins\r\n\tzeile zwei  \n";
@@ -381,15 +381,20 @@ test("agent flow: MCP tools, prepare_upload and the curl fallback upload into a 
     assert.equal((await tool("get", { id: created.id })).content, source);
     assert.equal((await tool("search", { query: "agent-notiz", group: "Berichte" })).entries.length, 1);
 
+    const small = Buffer.from([0, 1, 2, 0xff, 0xfe, 0x80]);
+    const inline = await tool("upload_file", { filename: "klein.bin", content: small.toString("base64"), encoding: "base64", group: "Berichte" });
+    const inlineEntry = await (await request(base, `/api/entries/${inline.id}`)).json();
+    assert.deepEqual(Buffer.from(await (await request(base, `/api/entries/${inline.id}/files/${inlineEntry.files[0].id}/download`)).arrayBuffer()), small);
+
     const data = randomBytes(50 * 1024 ** 2 + 4097);
     const file = join(dir, "lokal.bin");
     await writeFile(file, data);
-    const ticket = await tool("prepare_upload", { filename: "bericht.bin", size: data.length, group: "Berichte", title: "Bericht" });
+    const ticket = await tool("prepare_upload", { filename: "bericht.bin", size: data.length, group: "Berichte", title: "Bericht", path: file });
     assert.ok(ticket.token.startsWith("tu_"));
     assert.ok(ticket.curl_script.includes("$TRANSFER_CF_CLIENT_ID"));
     // The documented way to use the fallback: save the script and run it with sh.
     const scriptFile = join(dir, "upload.sh");
-    await writeFile(scriptFile, ticket.curl_script.replace("<PFAD-ZUR-DATEI>", file), { mode: 0o600 });
+    await writeFile(scriptFile, ticket.curl_script, { mode: 0o600 });
     const env = { ...process.env, TRANSFER_CF_CLIENT_ID: "smoke-id", TRANSFER_CF_CLIENT_SECRET: "smoke-secret" };
     const { stdout } = await exec("sh", [scriptFile], { env, timeout: 120_000, maxBuffer: 1 << 20 });
     assert.ok(!stdout.includes("smoke-secret"));
@@ -410,7 +415,7 @@ test("agent flow: MCP tools, prepare_upload and the curl fallback upload into a 
     await assert.rejects(exec("sh", [scriptFile], { env, timeout: 60_000 }));
 
     const logs = await docker("logs", name);
-    for (const secret of [token, ticket.token, "bericht.bin", "Agent-Notiz", "agent-notiz"]) {
+    for (const secret of [token, ticket.token, "bericht.bin", "klein.bin", "Agent-Notiz", "agent-notiz"]) {
       assert.ok(!logs.includes(secret), `log contains ${secret}`);
     }
     assert.ok(logs.includes("MCP-Aufruf") && logs.includes("Agenten-Upload"), logs);

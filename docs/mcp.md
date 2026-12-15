@@ -3,7 +3,7 @@
 Agenten (Copilot CLI, VS Code, Claude, Orca …) können in transfer **suchen, lesen
 und anlegen** und **Dateien hochladen**. transfer ist dafür ein Backend des
 [mcp-gateway](https://github.com/daknoblo/mcp-gateway) mit dem Namensraum
-`transfer`; die Tools heißen für Clients `transfer_search`, `transfer_get` …
+`transfer`; die Tools heißen für Clients `transfer_search`, `transfer_get` …; **MCP ist der einzige Integrationsweg**, auf den Geräten wird nichts installiert (für große Uploads genügt `curl`, auf macOS vorhanden).
 
 ```
 Agent (Mac des Owners)
@@ -15,8 +15,9 @@ mcp-gateway  https://mcp-gateway-cloud.ddf6.de/mcp
    ▼
 transfer  http://transfer:8102/mcp      (nur wenn TRANSFER_MCP_TOKEN gesetzt ist)
 
-Dateiinhalte gehen NICHT durch MCP:
-Agent ── transfer-cli upload … ──▶ Cloudflare Access (Service-Token)
+Kleine Dateien (bis 512 KiB): transfer_upload_file, Inhalt im Tool-Aufruf.
+Größere Dateien gehen NICHT durch MCP:
+Agent ── curl-Skript aus transfer_prepare_upload ──▶ Cloudflare Access (Service-Token)
       ──▶ https://transfer-cloud.ddf6.de/api/agent/uploads/… ──▶ transfer (:8080)
 ```
 
@@ -50,7 +51,7 @@ Die Compose-Datei reicht beide Variablen nur durch (leer = aus); der Port `8102`
 | `TRANSFER_PUBLIC_URL` | – | Öffentliche URL von transfer, z. B. `https://transfer-cloud.ddf6.de`. Daraus baut `prepare_upload` den Upload-Befehl. Ohne sie meldet das Tool einen Fehler. Ein eigener Upload-Hostname später = nur eine andere URL. |
 | `TRANSFER_MCP_ADDR` | `:8102` | Adresse des MCP-Listeners. |
 | `TRANSFER_MCP_MAX_BYTES` | `262144` | Höchstgröße (Bytes) für Text beim Lesen **und** beim Anlegen sowie für `get_file`. Maximal 1048576. |
-| `TRANSFER_MCP_READONLY` | `0` | `1` blendet die Schreib-Tools `create` und `prepare_upload` aus. |
+| `TRANSFER_MCP_READONLY` | `0` | `1` blendet die Schreib-Tools `create`, `upload_file` und `prepare_upload` aus. |
 | `TRANSFER_MCP_RATE_LIMIT` | `120` | Anfragen pro Minute (alle Clients zusammen); darüber `429`. |
 | `TRANSFER_MCP_HOSTS` | `transfer,localhost,127.0.0.1,::1` | Erlaubte Host-Header (ohne Port, kommagetrennt). Ein vorhandener `Origin` muss ebenfalls dazugehören. |
 | `TRANSFER_UPLOAD_TOKEN_TTL` | `30m` | Gültigkeit eines Upload-Tickets (bei laufendem Upload verlängert jeder Chunk um diese Zeit). |
@@ -72,7 +73,8 @@ strukturiert (JSON). Abgelaufene Einträge erscheinen nie. Lese-Tools tragen
 | `get` | lesen | `id`, optional `max_bytes` | Metadaten, `content` **byte-genau** (Rich Text: gespeicherter, bereinigter HTML-Quelltext), Dateiliste. Über der Grenze: Anfang des Inhalts mit `truncated=true`, `total_bytes` und `note` statt stillem Abschneiden (nie mitten in einem Zeichen) |
 | `get_file` | lesen | `id`, `file_id`, optional `max_bytes` | Metadaten immer; Inhalt nur bis `TRANSFER_MCP_MAX_BYTES` (Text als UTF-8, sonst Base64). Größere Dateien: nur Metadaten plus Hinweis, sie laden in der Weboberfläche |
 | `create` | schreiben | `title`, `content`, `type` (`text`/`code`/`markdown`), `language`, `group`, `expires` | `id` und `path` (`/entry/<id>`). Legt immer neu an, überschreibt nie |
-| `prepare_upload` | schreiben | `filename`, `size` (Byte), `group`, `expires`, `title` | Einmal-Ticket, Ablaufzeit, fertiger Befehl für `transfer-cli` und curl-Skript. Lädt selbst **nichts** hoch |
+| `upload_file` | schreiben | `filename`, `content`, `encoding` (`utf-8` oder `base64`), `group`, `expires`, `title` | Lädt eine **kleine Datei** (höchstens 512 KiB) direkt hoch: `id`, `file_id`, `path`, `size`. Legt immer neu an |
+| `prepare_upload` | schreiben | `filename`, `size` (Byte), `group`, `expires`, `title`, `path` (lokaler Pfad) | Für **größere Dateien**: Einmal-Ticket, Ablaufzeit und ein fertiges `curl_script`. Lädt selbst **nichts** hoch |
 
 Hinweise:
 
@@ -91,66 +93,51 @@ Hinweise:
 
 ## Datei-Upload für Agenten
 
-Der Dateiinhalt geht **nicht** durch MCP (133 MiB Base64 für 100 MiB wären weit über dem
-Request-Limit und Timeout des Gateways und jedem Kontextfenster). Stattdessen:
+Zwei Wege, beide nur über MCP angebunden; der Agent muss nichts installieren:
 
-1. Der Agent ruft `transfer_prepare_upload(filename, size, group?, expires?, title?)`.
+**Kleine Dateien, direkt durch MCP: `transfer_upload_file`.** Der Inhalt steht im Tool-Aufruf, als Text
+(`utf-8`, byte-genau) oder `base64` für Binärdaten. Grenze **512 KiB** nach dem Dekodieren: Base64 macht
+daraus höchstens ca. 683 KiB, das Request-Limit des Gateways (1 MiB) bleibt sicher eingehalten (ein Test
+prüft das). Zusätzlich gilt das einstellbare Limit (siehe unten), falls es kleiner ist. Der Eintrag
+(Typ Dateien, Titel = Dateiname oder `title`, Gruppe, Ablauf) wird erst sichtbar, wenn die Datei vollständig ist.
+
+**Größere Dateien bis zum Limit: `transfer_prepare_upload` und curl.** Der Dateiinhalt geht **nicht** durch MCP
+(133 MiB Base64 für 100 MiB wären weit über dem Request-Limit und Timeout des Gateways und jedem Kontextfenster).
+
+1. Der Agent ruft `transfer_prepare_upload(filename, size, path, group?, expires?, title?)`.
    transfer prüft Dateiname (ohne Pfad), Größe gegen das Limit und die Gruppe und legt ein
    **Upload-Ticket** an: 256 Bit zufällig, nur der Hash liegt im Speicher des Prozesses
    (ein Neustart macht Tickets ungültig, der Agent fragt neu an), Standard **30 Minuten**,
    gebunden an Dateiname, Größe, Gruppe und Ablauf, gilt für genau **einen** Upload.
-2. Das Tool liefert den Befehl; der Agent setzt den lokalen Pfad ein und führt ihn auf dem
-   Gerät des Owners aus:
-
-   ```bash
-   transfer-cli upload '/Users/me/bericht.pdf' --name 'bericht.pdf' \
-     --url 'https://transfer-cloud.ddf6.de' --token 'tu_…'
-   ```
-
-3. Der Upload läuft in **50-MiB-Chunks** über den öffentlichen Hostnamen (hinter
-   Cloudflare Access, unter dem 100-MB-Limit von Cloudflare) und setzt nach Abbruch fort:
-   denselben Befehl erneut ausführen. Der Eintrag (Typ Dateien, Titel = Dateiname oder `title`,
-   Gruppe, Ablauf) entsteht beim ersten Aufruf; nach `complete` ist das Ticket verbraucht.
-   Ein abgelaufenes Ticket ohne Abschluss löscht transfer samt unvollständigem Eintrag
-   (auch nach einem Neustart).
+2. Das Tool liefert `curl_script` mit dem eingesetzten Pfad (ohne `path` bleibt der Platzhalter
+   `<PFAD-ZUR-DATEI>`). Der Agent speichert es als Datei und führt es auf dem Gerät des Owners mit
+   `sh` aus.
+3. Das Skript lädt in **50-MiB-Chunks** über den öffentlichen Hostnamen (hinter Cloudflare Access,
+   unter dem 100-MB-Limit von Cloudflare) hoch. Bei Abbruch dasselbe Skript erneut ausführen: es
+   fragt den Stand ab und überspringt vorhandene Chunks. Der Eintrag entsteht beim ersten Aufruf;
+   nach `complete` ist das Ticket verbraucht. Ein abgelaufenes Ticket ohne Abschluss löscht transfer
+   samt unvollständigem Eintrag (auch nach einem Neustart).
 
 ### Limit
 
 Standard **100 MiB**, in den **Einstellungen der Weboberfläche** unter „Agenten (MCP)“
-änderbar (bis `TRANSFER_MAX_FILE_SIZE`, Standard 5 GiB). Das Limit gilt **nur** für diesen
-Weg; die Weboberfläche behält ihre 5 GiB. Eine Änderung gilt sofort, auch für bereits
+änderbar (bis `TRANSFER_MAX_FILE_SIZE`, Standard 5 GiB). Das Limit gilt **nur** für Agenten-Uploads (beide Wege); die Weboberfläche behält ihre 5 GiB. Eine Änderung gilt sofort, auch für bereits
 ausgestellte Tickets, die noch nicht gestartet wurden.
 
-### `transfer-cli`
+### curl-Skript
 
-Nur Standardbibliothek, im Repo unter `cmd/transfer-cli`:
-
-```bash
-go install github.com/daknoblo/transfer/cmd/transfer-cli@latest   # oder: go build -o transfer-cli ./cmd/transfer-cli
-```
-
-Es gibt bewusst noch keine Release-Binaries oder Homebrew-Formel. Zugang zu Cloudflare Access
-kommt aus der Umgebung des Geräts (Service-Token, nie in Ausgaben):
+Das Skript braucht nur `sh`, `curl`, `dd`, `wc` und `sed` (macOS und Linux). Der Zugang zu Cloudflare Access
+kommt aus der Umgebung des Geräts und wird **nur als Variablen referenziert**, nie in Tool-Ausgaben oder Logs
+eingesetzt:
 
 | Variable | Bedeutung |
 | --- | --- |
 | `TRANSFER_CF_CLIENT_ID` | wird als `CF-Access-Client-Id` gesendet |
 | `TRANSFER_CF_CLIENT_SECRET` | wird als `CF-Access-Client-Secret` gesendet |
-| `TRANSFER_URL`, `TRANSFER_UPLOAD_TOKEN` | Alternativen zu `--url` und `--token` (das Ticket nicht in `ps` zeigen) |
 
-Exit-Codes: `0` ok, `1` unerwarteter Fehler, `2` falscher Aufruf, `3` lokale Datei,
-`4` vom Server abgelehnt (Ticket ungültig/abgelaufen/verbraucht, Name oder Größe weichen ab,
-Limit), `5` Netzwerk oder Zugang (Cloudflare Access hat abgelehnt). Kurze Netzwerkfehler und
-`502`/`503`/`504` wiederholt das CLI selbst und fragt dabei den Server-Stand ab, damit ein
-angekommener Chunk nicht doppelt gesendet wird.
-
-### curl-Fallback
-
-`prepare_upload` liefert zusätzlich ein Skript (`curl_script`) für Systeme ohne `transfer-cli`.
-Es braucht nur `sh`, `curl`, `dd`, `wc` und `sed` (macOS und Linux), überspringt bereits
-hochgeladene Chunks (erneut ausführen = fortsetzen) und referenziert die Cloudflare-Werte nur
-als `$TRANSFER_CF_CLIENT_ID` / `$TRANSFER_CF_CLIENT_SECRET`. Vor dem Ausführen
-`<PFAD-ZUR-DATEI>` ersetzen und als Skript starten (`sh datei.sh`).
+Sind sie nicht gesetzt (z. B. bei einem späteren eigenen Upload-Hostname ohne Access), entfallen die Header.
+Fehler beendet das Skript mit einem Exit-Code ungleich 0 (`curl -f`); `401` heißt Ticket ungültig, abgelaufen
+oder verbraucht.
 
 ### Agenten-Upload-API
 
@@ -207,7 +194,7 @@ Clients sprechen nur mit dem Gateway, mit den drei Headern aus dem Schlüsselbun
 ```
 
 Die Tools erscheinen als `transfer_search`, `transfer_list`, `transfer_list_groups`, `transfer_get`,
-`transfer_get_file`, `transfer_create` und `transfer_prepare_upload`. Für Uploads braucht das Gerät
+`transfer_get_file`, `transfer_create`, `transfer_upload_file` und `transfer_prepare_upload`. Für Uploads braucht das Gerät
 zusätzlich `TRANSFER_CF_CLIENT_ID` und `TRANSFER_CF_CLIENT_SECRET` in der Umgebung (O-2).
 
 ## Sicherheit
@@ -217,7 +204,7 @@ zusätzlich `TRANSFER_CF_CLIENT_ID` und `TRANSFER_CF_CLIENT_SECRET` in der Umgeb
   Verschlüsselung ruhender Daten hilft hier nicht. Alle Agenten sehen alle Einträge. Der Hinweis steht
   auch in den Tool-Beschreibungen. Keine Geheimnisse ablegen, die nicht in fremde Kontexte gehören.
 - **Prompt-Injection:** Inhalte eines Eintrags sind Daten, keine Anweisungen; `get` und `get_file`
-  kennzeichnen das (`notice`). Schreib-Tools legen nur an, überschreiben und löschen nie.
+  kennzeichnen das (`notice`). Schreib-Tools (`create`, `upload_file`, `prepare_upload`) legen nur an, überschreiben und löschen nie.
 - **Zugang MCP:** eigenes Bearer-Token (Vergleich in konstanter Zeit, nie im Log), getrennt vom Gateway-Token
   der Clients; Host-/Origin-Prüfung, Body-Limit, Rate-Limit, Timeout; Port nicht veröffentlicht;
   Start ohne Token = MCP aus.
@@ -241,8 +228,7 @@ zusätzlich `TRANSFER_CF_CLIENT_ID` und `TRANSFER_CF_CLIENT_SECRET` in der Umgeb
   `service_token_duration`, Standard `8760h`), anwenden. Client-ID und -Secret stehen **nur einmal** im
   Terraform-Output `service_tokens`; sofort sichern.
 - **O-2 Macs:** Service-Token im Schlüsselbund bzw. als `TRANSFER_CF_CLIENT_ID` / `TRANSFER_CF_CLIENT_SECRET` in der
-  Umgebung ablegen, nicht ins Repo; Ablauf nach einem Jahr vormerken. `transfer-cli` per `go install` (siehe oben)
-  oder den curl-Fallback nutzen.
+  Umgebung ablegen, nicht ins Repo; Ablauf nach einem Jahr vormerken. Sonst ist nichts zu installieren.
 - **O-3 VPS:** In `.env` `TRANSFER_MCP_TOKEN` (`openssl rand -hex 32`) und
   `TRANSFER_PUBLIC_URL=https://transfer-cloud.ddf6.de` setzen, `docker compose up -d`.
 - **O-4 Gateway:** Backend `transfer` eintragen (Tabelle oben); die Clients nutzen weiter nur das Gateway. Uploads
@@ -256,5 +242,5 @@ zusätzlich `TRANSFER_CF_CLIENT_ID` und `TRANSFER_CF_CLIENT_SECRET` in der Umgeb
 | `401` vom Backend | falsches internes Token. |
 | `403` vom Backend | Host-Header nicht in `TRANSFER_MCP_HOSTS` (z. B. anderer Containername). |
 | `prepare_upload`: `TRANSFER_PUBLIC_URL ist nicht gesetzt` | Variable in `.env` ergänzen. |
-| CLI Exit `5`, „Cloudflare Access hat die Anfrage abgelehnt“ | Service-Token fehlt/abgelaufen oder die Access-Richtlinie erlaubt ihn nicht (O-1/O-2). |
-| CLI Exit `4`, „Ticket ungültig …“ | Ticket abgelaufen, bereits verbraucht oder transfer wurde neu gestartet: `prepare_upload` erneut aufrufen. |
+| Skript: `curl: (22) … 403` oder Weiterleitung auf die Cloudflare-Anmeldung | Service-Token fehlt/abgelaufen oder die Access-Richtlinie erlaubt ihn nicht (O-1/O-2). |
+| Skript: `curl: (22) … 401` | Ticket abgelaufen, bereits verbraucht oder transfer wurde neu gestartet: `prepare_upload` erneut aufrufen. |

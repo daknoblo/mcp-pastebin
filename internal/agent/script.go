@@ -14,25 +14,24 @@ func ShellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-// CLICommand is the ready-to-run transfer-cli call. The path is a placeholder
-// for the agent to replace; the ticket is bound to name, not to the path.
-func CLICommand(baseURL, token, name string) string {
-	return fmt.Sprintf("transfer-cli upload '<PFAD-ZUR-DATEI>' --name %s --url %s --token %s",
-		ShellQuote(name), ShellQuote(baseURL), ShellQuote(token))
-}
+// FilePlaceholder stands in for the local path when the caller gave none.
+const FilePlaceholder = "<PFAD-ZUR-DATEI>"
 
 // CurlScript uploads the file with tools that ship with macOS and Linux:
-// sh, curl, dd, wc and sed. The Cloudflare Access service token is only
+// sh, curl, dd, wc and sed. path is the local file; empty leaves FilePlaceholder. The Cloudflare Access service token is only
 // referenced through the environment variables TRANSFER_CF_CLIENT_ID and
 // TRANSFER_CF_CLIENT_SECRET, never inlined. Chunks that the server already
 // holds are skipped, so running the script again resumes an interrupted upload.
-func CurlScript(baseURL, token, name string, size int64) string {
+func CurlScript(baseURL, token, name string, size int64, path string) string {
+	if path == "" {
+		path = FilePlaceholder
+	}
 	var body bytes.Buffer
 	enc := json.NewEncoder(&body)
 	enc.SetEscapeHTML(false)
 	_ = enc.Encode(map[string]any{"name": name, "size": size})
 	initBody := strings.TrimSpace(body.String())
-	return fmt.Sprintf(`FILE='<PFAD-ZUR-DATEI>'
+	return fmt.Sprintf(`FILE=%[7]s
 URL=%[1]s
 TOKEN=%[2]s
 SIZE=%[3]d
@@ -55,5 +54,5 @@ while [ "$O" -lt "$SIZE" ]; do
   O=$((O + CS))
 done
 up -X POST "$URL%[6]s/complete"`,
-		ShellQuote(baseURL), ShellQuote(token), size, config.ChunkSize, ShellQuote(initBody), UploadBasePath)
+		ShellQuote(baseURL), ShellQuote(token), size, config.ChunkSize, ShellQuote(initBody), UploadBasePath, ShellQuote(path))
 }

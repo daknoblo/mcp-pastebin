@@ -109,3 +109,20 @@ func (s *Store) SweepPending(keep map[string]bool) (int, error) {
 	}
 	return n, nil
 }
+
+// DeletePending removes one entry that is still Pending, e.g. after a failed
+// upload. Completed entries are never touched.
+func (s *Store) DeletePending(entryID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entry, ok := s.entries[entryID]
+	if !ok || !entry.Pending {
+		return nil
+	}
+	e := clone(entry)
+	e.Deleted = true
+	if err := s.persist(e); err != nil {
+		return err
+	}
+	return s.remove(e)
+}

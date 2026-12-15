@@ -44,22 +44,17 @@ func (a *accessRecorder) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // TestAgentFlowEndToEnd runs what an agent does through the gateway: search,
-// read, create, then prepare_upload and the upload with transfer-cli and with
-// the curl fallback, ending with an entry in the requested group.
+// read, create, upload a small file directly, then prepare_upload and run the
+// curl script, ending with an entry in the requested group.
 func TestAgentFlowEndToEnd(t *testing.T) {
 	if testing.Short() {
-		t.Skip("builds transfer-cli and uploads 51 MiB twice")
+		t.Skip("uploads 51 MiB twice")
 	}
-	for _, tool := range []string{"go", "sh", "curl", "dd"} {
+	for _, tool := range []string{"sh", "curl", "dd"} {
 		if _, err := exec.LookPath(tool); err != nil {
 			t.Skipf("%s not available", tool)
 		}
 	}
-	cli := filepath.Join(t.TempDir(), "transfer-cli")
-	if out, err := exec.Command("go", "build", "-o", cli, "github.com/daknoblo/transfer/cmd/transfer-cli").CombinedOutput(); err != nil {
-		t.Fatalf("building transfer-cli: %v\n%s", err, out)
-	}
-
 	cfg := baseConfig()
 	cfg.UploadTimeout = time.Minute
 	s, err := store.Open(t.TempDir(), "e2e passphrase", cfg.MaxFileSize)
@@ -99,6 +94,15 @@ func TestAgentFlowEndToEnd(t *testing.T) {
 		t.Fatalf("search after create: %#v", found)
 	}
 
+	var small UploadFileOutput
+	if msg := callTool(t, session, "upload_file", map[string]any{"filename": "klein.txt", "content": "klein", "group": "Berichte"}, &small); msg != "" {
+		t.Fatal(msg)
+	}
+	callTool(t, session, "search", map[string]any{"query": "klein.txt", "group": "Berichte"}, &found)
+	if len(found.Entries) != 1 || found.Entries[0].ID != small.ID {
+		t.Fatalf("small upload not found in the group: %#v", found)
+	}
+
 	size := int(config.ChunkSize) + 1<<20
 	data := make([]byte, size)
 	for i := range data {
@@ -130,7 +134,7 @@ func TestAgentFlowEndToEnd(t *testing.T) {
 	}
 	prepare := func(name string) PrepareOutput {
 		var out PrepareOutput
-		if msg := callTool(t, session, "prepare_upload", map[string]any{"filename": name, "size": size, "group": "Berichte", "title": "Titel " + name}, &out); msg != "" {
+		if msg := callTool(t, session, "prepare_upload", map[string]any{"filename": name, "size": size, "group": "Berichte", "title": "Titel " + name, "path": file}, &out); msg != "" {
 			t.Fatal(msg)
 		}
 		return out
@@ -145,14 +149,7 @@ func TestAgentFlowEndToEnd(t *testing.T) {
 		return string(out)
 	}
 
-	t.Run("transfer-cli", func(t *testing.T) {
-		out := run(strings.Replace(prepare("per-cli.bin").Command, "transfer-cli", cli, 1))
-		if !strings.Contains(out, "Fertig: "+public.URL+"/entry/") || strings.Contains(out, cfSecret) || strings.Contains(out, "tu_") {
-			t.Fatalf("output: %s", out)
-		}
-		check(t, "per-cli.bin", "Titel per-cli.bin")
-	})
-	t.Run("curl fallback", func(t *testing.T) {
+	t.Run("curl script with path", func(t *testing.T) {
 		out := run(prepare("per-curl.bin").CurlScript)
 		if !strings.Contains(out, `"path":"/entry/`) || strings.Contains(out, cfSecret) {
 			t.Fatalf("output: %s", out)
@@ -187,7 +184,7 @@ func TestAgentFlowEndToEnd(t *testing.T) {
 		t.Fatalf("%d of %d upload requests lacked the Cloudflare service-token headers", access.bad, access.seen)
 	}
 	all := logs.String()
-	for _, secret := range []string{cfSecret, cfID, "Titel per-cli", "per-curl.bin", "lokal.bin"} {
+	for _, secret := range []string{cfSecret, cfID, "per-curl.bin", "lokal.bin"} {
 		if strings.Contains(all, secret) {
 			t.Errorf("server log contains %q", secret)
 		}

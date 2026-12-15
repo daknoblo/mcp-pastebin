@@ -109,3 +109,27 @@ func exists(t *testing.T, dir, rel string) bool {
 	_, err := os.Stat(filepath.Join(dir, rel))
 	return err == nil
 }
+
+func TestDeletePendingOnlyRemovesPendingEntries(t *testing.T) {
+	s, _ := testStore(t)
+	pending, _, err := s.CreatePending(Entry{Title: "p"}, File{Name: "a", Size: 1}, gnow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, _, _ := s.CreatePending(Entry{Title: "o"}, File{Name: "b", Size: 1}, gnow)
+	regular := mustCreate(t, s, "r", "text", "", gnow)
+	if err := s.DeletePending(pending.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeletePending(regular.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Get(pending.ID, gnow); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("pending entry survived: %v", err)
+	}
+	for _, id := range []string{other.ID, regular.ID} {
+		if _, err := s.Get(id, gnow); err != nil {
+			t.Fatalf("unrelated entry %s removed: %v", id, err)
+		}
+	}
+}

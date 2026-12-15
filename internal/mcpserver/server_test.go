@@ -289,7 +289,7 @@ func toolNames(t *testing.T, s *mcp.ClientSession) map[string]*mcp.Tool {
 func TestToolsAndAnnotations(t *testing.T) {
 	e := newEnv(t, nil)
 	tools := toolNames(t, e.session())
-	for _, name := range []string{"search", "list", "list_groups", "get", "get_file", "create", "prepare_upload"} {
+	for _, name := range []string{"search", "list", "list_groups", "get", "get_file", "create", "upload_file", "prepare_upload"} {
 		tool, ok := tools[name]
 		if !ok {
 			t.Errorf("tool %q missing (the gateway adds the transfer_ prefix)", name)
@@ -298,11 +298,11 @@ func TestToolsAndAnnotations(t *testing.T) {
 		if strings.HasPrefix(name, "transfer_") || tool.Description == "" {
 			t.Errorf("tool %q: bad name or no description", name)
 		}
-		if reads := name != "create" && name != "prepare_upload"; tool.Annotations == nil || tool.Annotations.ReadOnlyHint != reads {
+		if reads := name != "create" && name != "upload_file" && name != "prepare_upload"; tool.Annotations == nil || tool.Annotations.ReadOnlyHint != reads {
 			t.Errorf("tool %q: readOnlyHint wrong: %#v", name, tool.Annotations)
 		}
 	}
-	if len(tools) != 7 {
+	if len(tools) != 8 {
 		t.Errorf("unexpected tools: %d", len(tools))
 	}
 	for _, name := range []string{"delete", "update", "delete_entry", "update_entry"} {
@@ -310,7 +310,7 @@ func TestToolsAndAnnotations(t *testing.T) {
 			t.Errorf("tool %q must not exist: no delete or update over MCP", name)
 		}
 	}
-	for _, name := range []string{"get", "get_file", "create"} {
+	for _, name := range []string{"get", "get_file", "create", "upload_file"} {
 		if !strings.Contains(tools[name].Description, "Klartext") {
 			t.Errorf("tool %q: description lacks the plaintext warning", name)
 		}
@@ -324,8 +324,10 @@ func TestReadOnlyHidesWriteTools(t *testing.T) {
 	if _, ok := tools["create"]; ok {
 		t.Error("create is registered in read-only mode")
 	}
-	if _, ok := tools["prepare_upload"]; ok {
-		t.Error("prepare_upload is registered in read-only mode")
+	for _, name := range []string{"prepare_upload", "upload_file"} {
+		if _, ok := tools[name]; ok {
+			t.Errorf("%s is registered in read-only mode", name)
+		}
 	}
 	if len(tools) != 5 {
 		t.Errorf("read-only tools: %d", len(tools))
@@ -649,21 +651,24 @@ func TestPrepareUpload(t *testing.T) {
 		!out.TokenExpires.Equal(e.now.Add(30*time.Minute)) {
 		t.Fatalf("ticket: %#v", out)
 	}
-	for _, part := range []string{"transfer-cli upload", "--name 'bericht.pdf'", "--url 'https://transfer-cloud.example'", "--token '" + out.Token + "'", "<PFAD-ZUR-DATEI>"} {
-		if !strings.Contains(out.Command, part) {
-			t.Errorf("command lacks %q: %s", part, out.Command)
-		}
-	}
 	for _, part := range []string{"https://transfer-cloud.example", out.Token, "$TRANSFER_CF_CLIENT_ID", "$TRANSFER_CF_CLIENT_SECRET", "/api/agent/uploads/init", "/chunk", "/complete", "SIZE=104857600", "CS=52428800"} {
 		if !strings.Contains(out.CurlScript, part) {
 			t.Errorf("curl script lacks %q:\n%s", part, out.CurlScript)
 		}
 	}
-	if !strings.Contains(out.Instructions, "TRANSFER_CF_CLIENT_ID") || strings.Contains(out.Command+out.CurlScript, "CF-Access-Client-Secret: x") {
-		t.Fatalf("Cloudflare credentials must only be referenced as variables")
+	if !strings.Contains(out.Instructions, "TRANSFER_CF_CLIENT_ID") || !strings.Contains(out.CurlScript, "FILE='<PFAD-ZUR-DATEI>'") || !strings.Contains(out.Instructions, "<PFAD-ZUR-DATEI>") {
+		t.Fatalf("instructions: %q", out.Instructions)
 	}
-	if e.agent.Open() != 1 {
-		t.Fatal("expected one open ticket")
+	if strings.Contains(out.CurlScript+out.Instructions, "transfer-cli") {
+		t.Fatal("nothing but curl may be required on the device")
+	}
+	var withPath PrepareOutput
+	callTool(t, s, "prepare_upload", map[string]any{"filename": "a.txt", "size": 3, "path": "/Users/me/it's here.txt"}, &withPath)
+	if !strings.Contains(withPath.CurlScript, `FILE='/Users/me/it'\''s here.txt'`) || strings.Contains(withPath.Instructions, "ersetzen") {
+		t.Fatalf("path not set in the script:\n%s", withPath.CurlScript)
+	}
+	if e.agent.Open() != 2 {
+		t.Fatalf("expected two open tickets, got %d", e.agent.Open())
 	}
 	if n := len(e.store.List("", "date", true, e.now)); n != 0 {
 		t.Fatalf("prepare_upload must not create entries: %d", n)
@@ -767,5 +772,108 @@ func TestAuditLogHasNoContents(t *testing.T) {
 	}
 	if last := calls[4]; last["outcome"] != "error" || last["error_kind"] != "invalid" {
 		t.Fatalf("failed call: %v", last)
+	}
+}
+
+func TestUploadFile(t *testing.T) {
+	e := newEnv(t, nil)
+	e.store.CreateGroup("Berichte", e.now)
+	s := e.session()
+	text := "\ufeffzeile\r\n\tzwei  \n"
+	var out UploadFileOutput
+	if msg := callTool(t, s, "upload_file", map[string]any{"filename": "log.txt", "content": text, "group": "berichte", "title": "Mein Log", "expires": "2d"}, &out); msg != "" {
+		t.Fatal(msg)
+	}
+	if out.Path != "/entry/"+out.ID || out.Group != "Berichte" || out.Size != int64(len(text)) || out.Expires == nil {
+		t.Fatalf("output: %#v", out)
+	}
+	var got GetOutput
+	callTool(t, s, "get", map[string]any{"id": out.ID}, &got)
+	if got.Entry.Title != "Mein Log" || got.Entry.Type != "files" || got.Entry.Group != "Berichte" || len(got.Files) != 1 || !got.Files[0].Complete || got.Files[0].Name != "log.txt" {
+		t.Fatalf("entry: %#v", got)
+	}
+	var file GetFileOutput
+	callTool(t, s, "get_file", map[string]any{"id": out.ID, "file_id": out.FileID}, &file)
+	if file.Encoding != "utf-8" || file.Content != text {
+		t.Fatalf("round trip: %#v", file)
+	}
+
+	binary := []byte{0, 1, 2, 0xff, 0xfe, 0x80}
+	callTool(t, s, "upload_file", map[string]any{"filename": "b.bin", "content": base64.StdEncoding.EncodeToString(binary), "encoding": "base64"}, &out)
+	var bin GetFileOutput
+	callTool(t, s, "get_file", map[string]any{"id": out.ID, "file_id": out.FileID}, &bin)
+	if raw, _ := base64.StdEncoding.DecodeString(bin.Content); !bytes.Equal(raw, binary) || out.Group != "" {
+		t.Fatalf("binary round trip: %#v", bin)
+	}
+	if msg := callTool(t, s, "upload_file", map[string]any{"filename": "leer.txt", "content": ""}, &out); msg != "" || out.Size != 0 {
+		t.Fatalf("empty file: %q %#v", msg, out)
+	}
+	var found listOut
+	callTool(t, s, "search", map[string]any{"type": "files", "limit": 100}, &found)
+	if found.TotalMatches != 3 {
+		t.Fatalf("expected 3 entries, got %d", found.TotalMatches)
+	}
+}
+
+func TestUploadFileLimitsAndValidation(t *testing.T) {
+	e := newEnv(t, nil)
+	s := e.session()
+	exact := strings.Repeat("x", MaxInlineUpload)
+	if msg := callTool(t, s, "upload_file", map[string]any{"filename": "max.txt", "content": exact}, nil); msg != "" {
+		t.Fatalf("file at the inline limit: %s", msg)
+	}
+	// The biggest accepted base64 request must still fit the gateway's 1 MiB.
+	b64 := base64.StdEncoding.EncodeToString([]byte(exact))
+	request := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"upload_file","arguments":{"filename":"max.bin","encoding":"base64","content":"` + b64 + `"}}}`
+	if len(request) >= 1<<20 {
+		t.Fatalf("a maximal upload_file request is %d bytes, over the gateway limit", len(request))
+	}
+	if resp := rawPost(t, e.url, map[string]string{"Authorization": "Bearer " + testToken}, request); resp.StatusCode != 200 {
+		t.Fatalf("maximal base64 request: HTTP %d", resp.StatusCode)
+	}
+	before := len(e.store.List("", "date", true, e.now))
+	for name, tc := range map[string]struct {
+		args map[string]any
+		want string
+	}{
+		"text too large":   {map[string]any{"filename": "a", "content": exact + "x"}, "524288"},
+		"base64 too large": {map[string]any{"filename": "a", "encoding": "base64", "content": base64.StdEncoding.EncodeToString([]byte(exact + "xyz"))}, "größer"},
+		"bad base64":       {map[string]any{"filename": "a", "encoding": "base64", "content": "***"}, "base64"},
+		"bad encoding":     {map[string]any{"filename": "a", "encoding": "hex", "content": "00"}, "encoding"},
+		"path in name":     {map[string]any{"filename": "../a", "content": "x"}, "filename"},
+		"unknown group":    {map[string]any{"filename": "a", "content": "x", "group": "Gibt es nicht"}, "Gruppe existiert nicht"},
+		"bad expiry":       {map[string]any{"filename": "a", "content": "x", "expires": "bald"}, "expires"},
+	} {
+		if msg := callTool(t, s, "upload_file", tc.args, nil); !strings.Contains(msg, tc.want) {
+			t.Errorf("%s: %q", name, msg)
+		}
+	}
+	// The limit from the web settings applies here too.
+	if err := e.agent.SetMaxUpload(10); err != nil {
+		t.Fatal(err)
+	}
+	if msg := callTool(t, s, "upload_file", map[string]any{"filename": "a", "content": "01234567890"}, nil); !strings.Contains(msg, "Einstellungen") {
+		t.Fatalf("settings limit: %q", msg)
+	}
+	if msg := callTool(t, s, "upload_file", map[string]any{"filename": "a", "content": "0123456789"}, nil); msg != "" {
+		t.Fatalf("size at the settings limit: %s", msg)
+	}
+	if after := len(e.store.List("", "date", true, e.now)); after != before+1 {
+		t.Fatalf("rejected uploads left %d entries behind", after-before-1)
+	}
+}
+
+func TestUploadFileAuditLogHasNoContentOrName(t *testing.T) {
+	e := newEnv(t, nil)
+	var out UploadFileOutput
+	callTool(t, e.session(), "upload_file", map[string]any{"filename": "geheim-dateiname.txt", "content": "geheimer-dateiinhalt", "title": "Geheimer Dateititel"}, &out)
+	logs := e.log.String()
+	for _, secret := range []string{"geheim-dateiname", "geheimer-dateiinhalt", "Geheimer Dateititel", testToken} {
+		if strings.Contains(logs, secret) {
+			t.Errorf("audit log contains %q", secret)
+		}
+	}
+	if !strings.Contains(logs, `"tool":"upload_file"`) || !strings.Contains(logs, out.ID) {
+		t.Fatalf("audit line missing:\n%s", logs)
 	}
 }

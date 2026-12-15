@@ -328,3 +328,32 @@ func TestOnlyTheHashIsKept(t *testing.T) {
 		}
 	}
 }
+
+func TestUploadInlineUsesTheSameRulesAndCompletesAtOnce(t *testing.T) {
+	f := newFixture(t)
+	g, _ := f.store.CreateGroup("Arbeit", t0)
+	open := f.prepare(t, "offen.bin", 1)
+	if _, err := f.svc.Init(open, "offen.bin", 1, 0); err != nil {
+		t.Fatal(err)
+	}
+	res, group, err := f.svc.UploadInline(PrepareInput{Filename: "klein.txt", Group: "arbeit"}, []byte("inhalt"))
+	if err != nil || group != "Arbeit" || res.Size != 6 {
+		t.Fatalf("inline upload: %#v %q %v", res, group, err)
+	}
+	e, err := f.store.Get(res.EntryID, t0)
+	if err != nil || e.Pending || e.GroupID != g.ID || e.Title != "klein.txt" || !e.Files[0].Complete {
+		t.Fatalf("entry: %#v %v", e, err)
+	}
+	if err := f.svc.SetMaxUpload(5); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.svc.UploadInline(PrepareInput{Filename: "klein.txt"}, []byte("sechs!")); !isInvalid(err) {
+		t.Fatalf("settings limit ignored: %v", err)
+	}
+	if _, _, err := f.svc.UploadInline(PrepareInput{Filename: "x/y"}, []byte("a")); !isInvalid(err) {
+		t.Fatalf("path in name: %v", err)
+	}
+	if n, err := f.svc.Sweep(); err != nil || n != 0 {
+		t.Fatalf("a running ticket upload must survive: %d %v", n, err)
+	}
+}

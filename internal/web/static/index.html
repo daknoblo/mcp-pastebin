@@ -113,7 +113,7 @@
       </form>
       <form id="agent-form" class="card settings-card">
         <h2 id="agenten">Agenten (MCP)</h2>
-        <p class="muted">KI-Agenten können über MCP Einträge lesen und anlegen. Dateien laden sie nicht durch MCP, sondern mit einem Einmal-Ticket in Chunks direkt hoch. Die maximale Dateigröße für diesen Weg stellst du hier ein; die Weboberfläche behält ihr eigenes Limit.</p>
+        <p class="muted">KI-Agenten können über MCP Einträge lesen und anlegen. Kleine Dateien (bis 512 KiB) laden sie direkt durch MCP hoch, größere mit einem Einmal-Ticket und curl in Chunks, an MCP vorbei. Die maximale Dateigröße für Agenten-Uploads stellst du hier ein; die Weboberfläche behält ihr eigenes Limit.</p>
         <p id="agent-status" class="field-help" role="status"></p>
         <div class="settings-grid">
           <div class="wide"><label for="agent-max">Maximale Dateigröße für Agenten-Uploads (MiB)</label><input id="agent-max" type="number" min="1" step="any" inputmode="decimal" required aria-describedby="agent-max-help"><span id="agent-max-help" class="field-help"></span></div>

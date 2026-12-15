@@ -4,6 +4,7 @@
 package agent
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -138,37 +139,45 @@ type Ticket struct {
 
 func hash(token string) [sha256.Size]byte { return sha256.Sum256([]byte(token)) }
 
-// Prepare validates the upload request and issues a one-time ticket. Only the
-// ticket's hash is kept.
-func (s *Service) Prepare(in PrepareInput) (Ticket, error) {
+// validate checks an upload request and resolves its group; used by Prepare
+// and UploadInline so both enforce the same rules.
+func (s *Service) validate(in PrepareInput, now time.Time) (groupID, groupName, title string, limit int64, err error) {
 	if !store.ValidFileName(in.Filename) {
-		return Ticket{}, fmt.Errorf("%w: filename muss ein reiner Dateiname ohne Pfad sein (höchstens 1024 Bytes, kein / oder \\)", store.ErrInvalid)
+		return "", "", "", 0, fmt.Errorf("%w: filename muss ein reiner Dateiname ohne Pfad sein (höchstens 1024 Bytes, kein / oder \\)", store.ErrInvalid)
 	}
 	if len(in.Title) > maxTitleBytes || !utf8.ValidString(in.Title) {
-		return Ticket{}, fmt.Errorf("%w: title darf höchstens %d Bytes lang sein", store.ErrInvalid, maxTitleBytes)
+		return "", "", "", 0, fmt.Errorf("%w: title darf höchstens %d Bytes lang sein", store.ErrInvalid, maxTitleBytes)
 	}
-	limit, err := s.MaxUpload()
-	if err != nil {
-		return Ticket{}, err
+	if limit, err = s.MaxUpload(); err != nil {
+		return "", "", "", 0, err
 	}
 	if in.Size < 0 || in.Size > limit {
-		return Ticket{}, fmt.Errorf("%w: size muss zwischen 0 und %d Bytes (%d MiB) liegen; das Limit für Agenten-Uploads steht in den Einstellungen der Weboberfläche", store.ErrInvalid, limit, limit>>20)
+		return "", "", "", 0, fmt.Errorf("%w: size muss zwischen 0 und %d Bytes (%d MiB) liegen; das Limit für Agenten-Uploads steht in den Einstellungen der Weboberfläche", store.ErrInvalid, limit, limit>>20)
 	}
-	now := s.now()
 	if in.Expires != nil && !in.Expires.After(now) {
-		return Ticket{}, fmt.Errorf("%w: expires muss in der Zukunft liegen", store.ErrInvalid)
+		return "", "", "", 0, fmt.Errorf("%w: expires muss in der Zukunft liegen", store.ErrInvalid)
 	}
-	var groupID, groupName string
 	if name := strings.TrimSpace(in.Group); name != "" {
 		g, ok := s.store.GroupByName(name)
 		if !ok {
-			return Ticket{}, fmt.Errorf("%w: Gruppe existiert nicht; mit list_groups die vorhandenen Gruppen ansehen", store.ErrInvalid)
+			return "", "", "", 0, fmt.Errorf("%w: Gruppe existiert nicht; mit list_groups die vorhandenen Gruppen ansehen", store.ErrInvalid)
 		}
 		groupID, groupName = g.ID, g.Name
 	}
-	title := in.Title
+	title = in.Title
 	if title == "" {
 		title = in.Filename
+	}
+	return groupID, groupName, title, limit, nil
+}
+
+// Prepare validates the upload request and issues a one-time ticket. Only the
+// ticket's hash is kept.
+func (s *Service) Prepare(in PrepareInput) (Ticket, error) {
+	now := s.now()
+	groupID, groupName, title, limit, err := s.validate(in, now)
+	if err != nil {
+		return Ticket{}, err
 	}
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
@@ -184,6 +193,37 @@ func (s *Service) Prepare(in PrepareInput) (Ticket, error) {
 	}
 	s.tickets[hash(token)] = t
 	return Ticket{Token: token, Deadline: t.deadline, MaxUpload: limit, GroupName: groupName}, nil
+}
+
+// UploadInline stores a small file that arrived in the tool call itself, with
+// the same checks and the same limit as the ticket path. The entry only becomes
+// visible once the file is complete.
+func (s *Service) UploadInline(in PrepareInput, data []byte) (Result, string, error) {
+	in.Size = int64(len(data))
+	now := s.now()
+	groupID, groupName, title, _, err := s.validate(in, now)
+	if err != nil {
+		return Result{}, "", err
+	}
+	e, f, err := s.store.CreatePending(store.Entry{Title: title, GroupID: groupID, Expires: in.Expires}, store.File{Name: in.Filename, Size: in.Size}, now)
+	if err != nil {
+		return Result{}, "", err
+	}
+	fail := func(err error) (Result, string, error) {
+		if derr := s.store.DeletePending(e.ID); derr != nil {
+			s.log.Error("Unvollständigen Agenten-Upload löschen", "error", derr)
+		}
+		return Result{}, "", err
+	}
+	if len(data) > 0 {
+		if _, err := s.store.Upload(e.ID, f.ID, 0, in.Size, bytes.NewReader(data), now); err != nil {
+			return fail(err)
+		}
+	}
+	if _, err := s.store.CompleteAgentFile(e.ID, f.ID, now); err != nil {
+		return fail(err)
+	}
+	return Result{EntryID: e.ID, FileID: f.ID, Path: "/entry/" + e.ID, Size: in.Size}, groupName, nil
 }
 
 // prune drops expired tickets. Entries of started uploads are removed by Sweep.
