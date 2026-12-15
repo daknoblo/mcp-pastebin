@@ -37,16 +37,20 @@ designed for Docker behind an **HTTPS reverse proxy and Cloudflare Access**.
   reads and by the background deletion job.
 - Search over titles, text contents and filenames; sort by creation, expiry,
   size or type; single/bulk deletion and actual on-disk storage usage.
-- **Groups**: create, rename and delete groups on the settings page (gear icon
-  in the header). The overview shows them as tabs next to “Alle” and “Ohne
+- **Groups**: create a group right in the tab bar with the “+” tab (type the
+  name, Enter), rename and delete groups on the settings page (gear icon in the
+  header). The overview shows them as tabs next to “Alle” and “Ohne
   Gruppe”; the active tab is part of the URL (`?gruppe=…`), and search, sorting
   and the entry counter work within it. Entries are assigned when created, in
   the detail view or in bulk (“In Gruppe verschieben”). Deleting a group never
   deletes entries; they move to “Ohne Gruppe”. Group names are encrypted.
 - **AI title suggestions** (optional): paste text or read a text file and
-  transfer proposes a short German title. Configure an OpenAI-compatible, Azure
-  OpenAI or Azure AI Foundry endpoint on the settings page (API key stored
-  encrypted, never shown again, with a connection test). Only the server calls
+  transfer proposes a short German title. Either pin an Azure AI Foundry
+  resource with a service principal through `AZURE_*` variables (like ai-ui; the
+  settings page lists the discovered deployments) or configure an
+  OpenAI-compatible, Azure OpenAI or Foundry endpoint with an API key on the
+  settings page (stored encrypted, never shown again, with a connection test);
+  see [KI-Titel](#ki-titel). Only the server calls
   the endpoint, with the first ~4,000 characters and a 10-second timeout. Without
   AI or on any error a local heuristic (first meaningful line) is used silently.
   A title you typed yourself is never overwritten.
@@ -125,6 +129,40 @@ or digest. Linux amd64 and arm64 are supported.
 
 See [installation](docs/installation.md) for Cloudflare/origin protection,
 proxy body limits/timeouts, optional passphrase-file permissions, updates and backups.
+
+## KI-Titel
+
+Die KI-Einstellungen stehen oben auf der Einstellungsseite (Zahnrad „Einstellungen“, Abschnitt „KI“);
+im Formular „Neuer Eintrag“ führt „KI einrichten“ dorthin, solange keine KI bereit ist. Es gibt zwei Modi:
+
+**Foundry-Modus (Service Principal, wie ai-ui).** Gesetzt wird `AZURE_RESOURCE_ID` plus
+`AZURE_TENANT_ID`, `AZURE_CLIENT_ID` und `AZURE_CLIENT_SECRET` (optional `AZURE_ENDPOINT`, `…/openai/v1`,
+als Festlegung statt Ermittlung). transfer holt per Client-Credentials ein Token (kein Azure-CLI, kein SDK),
+liest Endpunkt und Deployments aus den ARM-Metadaten der Ressource und ruft den Chat mit dem Token auf.
+Die Einstellungsseite zeigt Ressource und Endpunkt nur lesend; das Deployment wählst du dort aus
+(„Deployments aktualisieren“ lädt die Liste neu) und es wird gespeichert. Umgebungswerte haben Vorrang
+und sind gesperrt; die manuellen Felder entfallen, bleiben aber unangetastet gespeichert. Das Secret steht
+nur in der Umgebung, wird weder gespeichert noch angezeigt noch protokolliert. Ist die Konfiguration
+unvollständig, zeigt die Einstellungsseite, welche Variable fehlt; Titel kommen dann lokal.
+
+**Manueller Modus** (ohne `AZURE_RESOURCE_ID`): Provider, Endpunkt, Modell/Deployment und API-Key in den
+Einstellungen, wie bisher (Key verschlüsselt gespeichert, nie wieder angezeigt).
+
+Benötigte Azure-Rollen für den Service Principal, jeweils auf der Ressource (Ressourcen-Scope):
+
+- **Cognitive Services OpenAI User** für den Titel-Aufruf und „Verbindung testen“.
+- **Reader** (ARM-Lesezugriff auf Konto und Deployments) für „Deployments aktualisieren“ und die
+  Endpunkt-Ermittlung. Ohne ARM-Lesezugriff kennt transfer weder die Deployments noch den Endpunkt (auch
+  `AZURE_ENDPOINT` wird dagegen geprüft), und es gibt keine KI-Titel; Rollenzuweisungen brauchen einige Minuten.
+
+Derselbe Service Principal wie für ai-ui kann verwendet werden; die Rollen müssen dann zusätzlich auf der
+Ressource zugewiesen sein, die transfer nutzt (nur Lesen und Chat, transfer vergibt nie Rollen und ändert
+nichts in Azure). Anlegen wie in ai-ui: `az ad sp create-for-rbac --role 'Cognitive Services OpenAI User' --scopes <Ressourcen-ID>`,
+danach zusätzlich `az role assignment create --role Reader --assignee <appId> --scope <Ressourcen-ID>`.
+Das Secret läuft ab (bei ai-ui standardmäßig nach einem Jahr); vor Ablauf ein neues Secret in `.env` eintragen.
+
+Zum Titel-Aufruf werden höchstens die ersten ca. 4.000 Zeichen des Inhalts an Azure gesendet; ohne Einrichtung,
+bei Zeitüberschreitung (10 s) oder Fehlern wird lokal aus der ersten sinnvollen Zeile abgeleitet.
 
 ## MCP für Agenten
 

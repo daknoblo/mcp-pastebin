@@ -1,6 +1,6 @@
 # Backlog – transfer
 
-Stand: 2026-12-15 · Status: MVP und Betriebsgrundlage fertig, Epic „Organisation & Komfort“ umgesetzt (PR #13), Epic „transfer über MCP“ umgesetzt (PR #15; offen: Owner-Schritte O-1 … O-4, T-47, T-48), zwei kleine Rückfragen offen
+Stand: 2026-12-15 · Status: MVP und Betriebsgrundlage fertig, Epic „Organisation & Komfort“ umgesetzt (PR #13), Epic „transfer über MCP“ umgesetzt (PR #15; offen: Owner-Schritte O-1 … O-4, T-47, T-48), Nachbesserung „Gruppen-„+“ und KI über Foundry“ in PR #16, zwei kleine Rückfragen offen
 
 ## Ziel
 
@@ -256,6 +256,15 @@ Die sechs ursprünglichen MCP-Fragen sind beantwortet (E11–E18). Neu aus der A
 1. **Service-Token auf den ganzen Hostnamen oder enger?** *(Owner: vorerst ganzer Hostname, eigener Upload-Hostname später, T-91.)*
    Der Cloudflare-Service-Token öffnet **alles** an `transfer-cloud.ddf6.de`, nicht nur den Upload (kein Login in der App). Empfehlung: **für den Start ja** (wie beim mcp-gateway, einfach, Token im Schlüsselbund). Wenn das zu weit geht, später ein **eigener Upload-Hostname** mit eigenem Listener, der nur `/api/agent/…` bedient (T-91); der Token öffnet dann nur den Agenten-Weg.
 2. ~~Wie kommt `transfer-cli` auf die Macs?~~ **Entschieden (E19):** gar nicht; transfer wird nur über MCP angebunden, große Uploads laufen mit `curl`.
+
+### Nachbesserung „Gruppen-„+“ und KI über Foundry“ ([#16](https://github.com/daknoblo/transfer/pull/16))
+
+- [x] **T-60** Gruppe direkt in der Tab-Leiste anlegen: „+“-Tab (aria-label „Neue Gruppe“) statt „+ Gruppen verwalten“, wird auf derselben Seite zum Eingabefeld; Enter legt an, Escape/leerer Blur bricht ab, leer/doppelt/Serverfehler inline; Such-, Sortier- und Tab-Zustand bleiben; strikte CSP, mobil getestet. Umbenennen/Löschen bleibt in den Einstellungen. [#16](https://github.com/daknoblo/transfer/pull/16)
+- [x] **T-61** KI-Endpunkt im Foundry-Modus wie in ai-ui: `AZURE_RESOURCE_ID`, `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, optional `AZURE_ENDPOINT`; Client-Credentials-Token (ohne SDK), Endpunkt und Deployments per ARM, Auswahl in den Einstellungen („Deployments aktualisieren“), Env hat Vorrang und ist gesperrt, manueller Modus (API-Key) bleibt ohne `AZURE_RESOURCE_ID`; deutsche Fehlertexte (fehlende Rolle „Cognitive Services OpenAI User“ bzw. „Reader“), keine Secrets in Antworten, Logs oder DB. [#16](https://github.com/daknoblo/transfer/pull/16)
+- [x] **T-62** Auffindbarkeit der KI-Einstellungen: Zahnrad mit Text „Einstellungen“, Abschnittsnavigation (KI · Gruppen · Agenten), KI-Abschnitt zuerst, „KI einrichten“ im Formular „Neuer Eintrag“, solange keine KI bereit ist. [#16](https://github.com/daknoblo/transfer/pull/16)
+- [x] **T-63** Compose (Listenform, optionale `AZURE_*`), `.env.example`, README-Abschnitt „KI-Titel“ (beide Modi, Rollen, derselbe Service Principal wie ai-ui), `docs/configuration.md`, `docs/api.md`, `docs/architecture.md`. [#16](https://github.com/daknoblo/transfer/pull/16)
+- [ ] **T-64** *(Owner)* `AZURE_*` in die `.env` auf dem VPS eintragen und dem Service Principal auf der Ressource „Cognitive Services OpenAI User“ und „Reader“ zuweisen (siehe README „KI-Titel“).
+- [ ] **T-65** *(optional)* Browser-Test für den Foundry-Modus der Einstellungsseite (heute decken Go-Tests mit Mock-Login/ARM/Chat die Logik ab; die Oberfläche wurde manuell mit Mock geprüft).
 
 ### Später
 

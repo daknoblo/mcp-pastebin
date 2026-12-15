@@ -201,8 +201,8 @@ test("groups: settings CRUD, tabs filter with search, URL state and deletion wit
   await page.goto("/einstellungen");
   await expect(page.getByRole("heading", { name: "Einstellungen" })).toBeVisible();
   for (const name of ["Tab-Arbeit", "Tab-Privat"]) {
-    await page.getByLabel("Neue Gruppe").fill(name);
-    await page.getByRole("button", { name: "Gruppe anlegen" }).click();
+    await page.locator("#group-name").fill(name);
+    await page.getByRole("button", { name: "Gruppe anlegen", exact: true }).click();
     await expect(page.getByLabel(`Name der Gruppe ${name}`)).toBeVisible();
   }
   await page.getByLabel("Name der Gruppe Tab-Privat").fill("Tab-Familie");
@@ -308,6 +308,162 @@ test("mobile tabs scroll horizontally", async ({ page, request }) => {
   await expect(tabs).toBeVisible();
   expect(await tabs.evaluate(n => n.scrollWidth > n.clientWidth && getComputedStyle(n).overflowX === "auto")).toBe(true);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
+test("inline group: the + tab turns into an input, Enter adds the tab and the overview state stays", async ({ page, request }) => {
+  await api(request, "POST", "/api/entries", { type: "text", title: "Inline Zustand", content: "inline-zustand" });
+  await page.goto("/");
+  const tabs = page.getByRole("navigation", { name: "Gruppen" });
+  const plus = tabs.getByRole("button", { name: "Neue Gruppe" });
+  const field = tabs.getByRole("textbox", { name: "Name der neuen Gruppe" });
+  await expect(plus).toBeVisible();
+  await expect(field).toBeHidden();
+  expect((await plus.boundingBox()).x).toBeGreaterThan((await tabs.getByRole("link", { name: /^Alle/ }).boundingBox()).x);
+
+  await page.locator("#search").fill("inline-zustand");
+  await page.locator("#sort").selectOption("size");
+  await page.locator("#order").selectOption("asc");
+  await expect(page.locator("#entries .entry-row")).toHaveCount(1);
+
+  await plus.click();
+  await expect(field).toBeFocused();
+  await expect(plus).toBeHidden();
+  await page.keyboard.type("Inline-Neu");
+  await page.keyboard.press("Enter");
+
+  await expect(tabs.getByRole("link", { name: /^Inline-Neu/ })).toBeVisible();
+  await expect(page.locator("#notice")).toContainText("Gruppe „Inline-Neu“ wurde angelegt");
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.locator("#search")).toHaveValue("inline-zustand");
+  await expect(page.locator("#sort")).toHaveValue("size");
+  await expect(page.locator("#order")).toHaveValue("asc");
+  await expect(page.locator("#entries .entry-row")).toHaveCount(1);
+  await expect(tabs.getByRole("link", { name: /^Alle/ })).toHaveAttribute("aria-current", "true");
+  await expect(plus).toBeVisible();
+  await expect(plus).toBeFocused();
+  await expect(field).toBeHidden();
+  const { groups } = await api(request, "GET", "/api/groups");
+  expect(groups.filter(g => g.name === "Inline-Neu")).toHaveLength(1);
+
+  // The new tab is usable at once, and the active tab survives creating another group.
+  await tabs.getByRole("link", { name: /^Inline-Neu/ }).click();
+  await expect(page).toHaveURL(/gruppe=/);
+  await plus.click();
+  await page.keyboard.type("Inline-Zwei");
+  await tabs.getByRole("button", { name: "Gruppe anlegen" }).click();
+  await expect(tabs.getByRole("link", { name: /^Inline-Zwei/ })).toBeVisible();
+  await expect(tabs.getByRole("link", { name: /^Inline-Neu/ })).toHaveAttribute("aria-current", "true");
+});
+
+test("inline group: Escape, empty blur, empty and duplicate names create nothing", async ({ page, request }) => {
+  await api(request, "POST", "/api/groups", { name: "Inline-Vorhanden" });
+  const before = (await api(request, "GET", "/api/groups")).groups.length;
+  await page.goto("/");
+  const tabs = page.getByRole("navigation", { name: "Gruppen" });
+  const plus = tabs.getByRole("button", { name: "Neue Gruppe" });
+  const field = tabs.getByRole("textbox", { name: "Name der neuen Gruppe" });
+  const message = page.locator("#group-add-msg");
+
+  await plus.click();
+  await page.keyboard.type("Wird verworfen");
+  await page.keyboard.press("Escape");
+  await expect(field).toBeHidden();
+  await expect(plus).toBeFocused();
+  await plus.click();
+  await expect(field).toHaveValue("");
+
+  await page.keyboard.press("Enter");
+  await expect(message).toHaveText("Bitte einen Namen eingeben.");
+  await expect(field).toBeVisible();
+  await page.keyboard.type("   ");
+  await page.keyboard.press("Enter");
+  await expect(message).toHaveText("Bitte einen Namen eingeben.");
+
+  await field.fill("inline-VORHANDEN");
+  await page.keyboard.press("Enter");
+  await expect(message).toContainText("gibt es schon");
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue("inline-VORHANDEN");
+  await field.fill("Anders");
+  await expect(message).toBeHidden();
+
+  // Blur with text keeps the input; blur on an empty input cancels.
+  await page.locator("#search").click();
+  await expect(field).toHaveValue("Anders");
+  await field.fill("");
+  await page.locator("#search").click();
+  await expect(field).toBeHidden();
+  await expect(plus).toBeVisible();
+
+  expect((await api(request, "GET", "/api/groups")).groups).toHaveLength(before);
+  await expect(page).toHaveURL(/\/$/);
+});
+
+test("inline group: the server rejects what the page cannot know, in the same place", async ({ page, request }) => {
+  await page.goto("/");
+  const tabs = page.getByRole("navigation", { name: "Gruppen" });
+  await tabs.getByRole("button", { name: "Neue Gruppe" }).click();
+  // Another device creates the same group between page load and Enter.
+  await api(request, "POST", "/api/groups", { name: "Inline-Rennen" });
+  await page.keyboard.type("Inline-Rennen");
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#group-add-msg")).toHaveText("Eine Gruppe mit diesem Namen existiert bereits");
+  await expect(tabs.getByRole("textbox", { name: "Name der neuen Gruppe" })).toBeFocused();
+  await expect(page).toHaveURL(/\/$/);
+});
+
+test("inline group on mobile: the + tab stays reachable and the page does not scroll sideways", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 800 });
+  await page.goto("/");
+  const tabs = page.getByRole("navigation", { name: "Gruppen" });
+  const plus = tabs.getByRole("button", { name: "Neue Gruppe" });
+  await plus.scrollIntoViewIfNeeded();
+  await expect(plus).toBeInViewport();
+  await plus.click();
+  const field = tabs.getByRole("textbox", { name: "Name der neuen Gruppe" });
+  await expect(field).toBeInViewport();
+  const box = await field.boundingBox();
+  expect(box.x + box.width).toBeLessThanOrEqual(375);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await field.fill("Inline-Mobil");
+  await tabs.getByRole("button", { name: "Gruppe anlegen" }).click();
+  await expect(tabs.getByRole("link", { name: /^Inline-Mobil/ })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
+test("AI setup is easy to find: settings link with text, section navigation and a hint in the new-entry form", async ({ page, request }) => {
+  await page.goto("/");
+  const link = page.getByRole("link", { name: "Einstellungen" });
+  await expect(link).toBeVisible();
+  await expect(link).toContainText("Einstellungen");
+  await page.getByRole("button", { name: "+ Neuer Eintrag" }).click();
+  const hint = page.getByRole("link", { name: "KI einrichten" });
+  await expect(hint).toBeVisible();
+  await expect(hint).toHaveAttribute("href", "/einstellungen#ki");
+  await expect(hint).toHaveAttribute("target", "_blank");
+  const popup = page.waitForEvent("popup");
+  await hint.click();
+  const settings = await popup;
+  await expect(settings.getByRole("heading", { name: "KI-Titelvorschläge" })).toBeInViewport();
+  await settings.close();
+
+  await api(request, "PUT", "/api/settings/ai", { enabled: true, provider: "openai", endpoint: "http://127.0.0.1:1/v1", model: "m" });
+  try {
+    await page.goto("/?neu");
+    await expect(page.locator("#title")).toBeFocused();
+    await expect(hint).toBeHidden();
+  } finally {
+    await api(request, "PUT", "/api/settings/ai", { enabled: false, provider: "openai", endpoint: "", model: "" });
+  }
+
+  await page.goto("/einstellungen");
+  const nav = page.getByRole("navigation", { name: "Abschnitte der Einstellungen" });
+  await expect(nav.getByRole("link")).toHaveText(["KI", "Gruppen", "Agenten (MCP)"]);
+  await nav.getByRole("link", { name: "Agenten (MCP)" }).click();
+  await expect(page.getByRole("heading", { name: "Agenten (MCP)" })).toBeInViewport();
+  await expect(page).toHaveURL(/#agenten$/);
+  await expect(page.locator("#ai-manual")).toBeVisible();
+  await expect(page.locator("#ai-foundry")).toBeHidden();
 });
 
 test("AI title: paste, import and typing propose a title; user titles are never overwritten", async ({ page }) => {

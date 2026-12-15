@@ -22,8 +22,17 @@ mode. The Compose example sets only the required passphrase from `.env`.
 | `TRANSFER_MCP_HOSTS` | `transfer,localhost,127.0.0.1,::1` | app default | Allowed `Host` (and `Origin`) names without port, comma-separated. |
 | `TRANSFER_PUBLIC_URL` | unset | unset | Public base URL (e.g. `https://transfer-cloud.ddf6.de`) used to build agent upload commands; absolute `http(s)` URL without credentials, query or fragment. |
 | `TRANSFER_UPLOAD_TOKEN_TTL` | `30m` | app default | Lifetime of an agent upload ticket; each accepted chunk extends it by this time. Minimum `1s`. |
+| `AZURE_RESOURCE_ID` | unset | unset | Optional. Resource ID of an Azure AI Foundry / Azure OpenAI account (`/subscriptions/…/providers/Microsoft.CognitiveServices/accounts/NAME`). **Enables Foundry mode** for AI titles (same variables as ai-ui); then the manual endpoint/API-key fields are unused. |
+| `AZURE_TENANT_ID` | unset | unset | Tenant of the service principal; required in Foundry mode. |
+| `AZURE_CLIENT_ID` | unset | unset | Application (client) ID of the service principal; required in Foundry mode. |
+| `AZURE_CLIENT_SECRET` | unset | unset | **Secret** of the service principal; required in Foundry mode, environment only, never stored, shown or logged. |
+| `AZURE_ENDPOINT` | unset | unset | Optional override of the OpenAI-compatible endpoint (`https://NAME.services.ai.azure.com/openai/v1`); must match the endpoints Azure reports for the resource, locked in the UI. Without it the endpoint is read from the ARM metadata. |
 | `TZ` | system timezone | `Europe/Berlin` | Server/log timezone; IANA timezone data is embedded in the binary. Does not change browser-local date display. |
 | `TMPDIR`, `SQLITE_TMPDIR` | system defaults | `/appdata` | Keep fallback temporary files inside the writable volume. Override together with a custom `TRANSFER_DATA_DIR`; SQLite temporary tables/sorts use memory. |
+
+The `AZURE_*` variables are not validated at startup: a mistake disables AI titles (local
+fallback) and is reported on the settings page, it never prevents the app from starting. Roles
+and setup: README, section “KI-Titel”. The chosen deployment is stored in the encrypted settings.
 
 The size limit for agent uploads (default 100 MiB, at most `TRANSFER_MAX_FILE_SIZE`) is
 not an environment variable: it lives in the encrypted settings and is changed on the

@@ -43,6 +43,15 @@ type Config struct {
 	MCPRatePerMinute int
 	PublicURL        string
 	UploadTokenTTL   time.Duration
+
+	// Azure holds the optional Foundry service principal (same variables as ai-ui).
+	// Values are checked where they are used, so a mistake disables AI titles and
+	// is reported on the settings page instead of preventing startup.
+	AzureResourceID   string
+	AzureTenantID     string
+	AzureClientID     string
+	AzureClientSecret string
+	AzureEndpoint     string
 }
 
 func Load() (Config, error) {
@@ -96,6 +105,11 @@ func Load() (Config, error) {
 	if err := c.loadMCP(); err != nil {
 		return c, err
 	}
+	c.AzureResourceID = strings.TrimSpace(os.Getenv("AZURE_RESOURCE_ID"))
+	c.AzureTenantID = strings.TrimSpace(os.Getenv("AZURE_TENANT_ID"))
+	c.AzureClientID = strings.TrimSpace(os.Getenv("AZURE_CLIENT_ID"))
+	c.AzureClientSecret = strings.TrimSpace(os.Getenv("AZURE_CLIENT_SECRET"))
+	c.AzureEndpoint = strings.TrimSpace(os.Getenv("AZURE_ENDPOINT"))
 	return c, nil
 }
 

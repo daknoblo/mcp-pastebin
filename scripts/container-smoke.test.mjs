@@ -105,6 +105,7 @@ test("Compose has one service and requires the environment passphrase", async ()
   // MCP stays off until the owner puts a token into .env; its port is never published.
   assert.deepEqual(compose.services.transfer.environment, {
     TRANSFER_PASSPHRASE: passphrase, TRANSFER_MCP_TOKEN: "", TRANSFER_PUBLIC_URL: "",
+    AZURE_RESOURCE_ID: "", AZURE_TENANT_ID: "", AZURE_CLIENT_ID: "", AZURE_CLIENT_SECRET: "", AZURE_ENDPOINT: "",
   });
   assert.equal(compose.secrets, undefined);
   assert.equal(compose.services.transfer.labels, undefined);

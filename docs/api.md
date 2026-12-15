@@ -19,9 +19,10 @@ Errors are JSON `{"error":"German message"}` with an appropriate non-2xx status.
 | POST | `/api/groups` | Create `{"name":"…"}` (1–60 characters, unique case-insensitively, at most 100 groups) |
 | PATCH | `/api/groups/<id>` | Rename `{"name":"…"}` |
 | DELETE | `/api/groups/<id>` | Delete the group; its entries are kept and move to “Ohne Gruppe”. Returns `{"moved":n}` |
-| GET | `/api/settings/ai` | `{enabled,provider,endpoint,model,api_version,key_set}`; the API key is never returned |
-| PUT | `/api/settings/ai` | Save `{enabled,provider,endpoint,model,api_version,api_key,remove_key}`. An empty `api_key` keeps the stored key only for an unchanged provider and endpoint; otherwise the request is rejected |
-| POST | `/api/settings/ai/test` | Same body as `PUT`, not saved; returns `{ok,message}` |
+| GET | `/api/settings/ai` | `{mode,ready,enabled,provider,endpoint,model,api_version,key_set,foundry?}`; `mode` is `manual` or, with `AZURE_RESOURCE_ID`, `foundry` (then `foundry` holds `{resource_id,endpoint,endpoint_pinned,deployment,deployments:[{name,model,version,usable,reason}],refreshed_at,error}` and the manual fields are empty). The API key and the service-principal secret are never returned |
+| PUT | `/api/settings/ai` | Manual mode: save `{enabled,provider,endpoint,model,api_version,api_key,remove_key}`. An empty `api_key` keeps the stored key only for an unchanged provider and endpoint; otherwise the request is rejected. Foundry mode: only `{enabled,deployment}` count (the deployment must be a chat-capable one of the resource) |
+| POST | `/api/settings/ai/test` | Same body as `PUT`, not saved; returns `{ok,message}` (German explanation incl. missing roles) |
+| POST | `/api/settings/ai/deployments` | Foundry mode only (404 otherwise): re-read endpoint and deployments from ARM; returns `{ok,message,ai}` with the updated view |
 | POST | `/api/title` | `{"content":"…"}` → `{"title":"…","source":"ai"|"local"}`. Never fails because of the AI endpoint; falls back to a local heuristic |
 | GET | `/api/settings/agent` | `{max_upload,default_max_upload,limit,chunk_size,mcp_enabled,public_url_set}`; `max_upload` is the size limit (bytes) for uploads started through MCP |
 | PUT | `/api/settings/agent` | Save `{"max_upload":bytes}` (1 to `limit`); applies to agent uploads only |

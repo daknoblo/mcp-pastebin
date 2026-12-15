@@ -114,3 +114,24 @@ func TestMCPSettingsAndPublicURL(t *testing.T) {
 		t.Setenv(name, "")
 	}
 }
+
+func TestAzureFoundryVariablesAreOptionalAndTrimmed(t *testing.T) {
+	cleanEnv(t)
+	t.Setenv("TRANSFER_PASSPHRASE", "p")
+	for _, k := range []string{"AZURE_RESOURCE_ID", "AZURE_TENANT_ID", "AZURE_CLIENT_ID", "AZURE_CLIENT_SECRET", "AZURE_ENDPOINT"} {
+		t.Setenv(k, "")
+	}
+	if c, err := Load(); err != nil || c.AzureResourceID != "" || c.AzureClientSecret != "" {
+		t.Fatalf("Foundry must be off by default: %#v, %v", c, err)
+	}
+	t.Setenv("AZURE_RESOURCE_ID", " /subscriptions/s/resourceGroups/r/providers/Microsoft.CognitiveServices/accounts/a \n")
+	t.Setenv("AZURE_TENANT_ID", "tenant")
+	t.Setenv("AZURE_CLIENT_ID", "client")
+	t.Setenv("AZURE_CLIENT_SECRET", "secret\n")
+	t.Setenv("AZURE_ENDPOINT", "https://a.openai.azure.com/openai/v1")
+	c, err := Load()
+	if err != nil || c.AzureResourceID != "/subscriptions/s/resourceGroups/r/providers/Microsoft.CognitiveServices/accounts/a" ||
+		c.AzureTenantID != "tenant" || c.AzureClientID != "client" || c.AzureClientSecret != "secret" || c.AzureEndpoint != "https://a.openai.azure.com/openai/v1" {
+		t.Fatalf("unexpected configuration: %#v, %v", c, err)
+	}
+}
