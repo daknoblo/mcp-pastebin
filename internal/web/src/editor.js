@@ -6,6 +6,7 @@ import { HighlightStyle, LanguageDescription, syntaxHighlighting } from "@codemi
 import { languages } from "@codemirror/language-data";
 import { tags } from "@lezer/highlight";
 import { applySourceChanges, normalizeLines } from "./source-model.js";
+import { detect } from "./detect.js";
 
 export const availableLanguages = languages;
 
@@ -20,18 +21,9 @@ const german = {
   "replaced match on line $": "Treffer in Zeile $ ersetzt", "on line": "in Zeile",
 };
 
-function guess(source) {
-  if (/^\s*package\s+\w+/m.test(source)) return "Go";
-  if (/^\s*(?:from\s+\w+\s+import|def\s+\w+\(|import\s+\w+\s*$)/m.test(source)) return "Python";
-  if (/^\s*</.test(source)) return "HTML";
-  if (/^\s*[\[{]/.test(source)) {
-    try { JSON.parse(source); return "JSON"; } catch { /* Other languages can start with a brace. */ }
-  }
-  if (/\b(?:const|let|function|console\.log)\b/.test(source)) return "JavaScript";
-  if (/^\s*(?:SELECT|INSERT INTO|CREATE TABLE)\b/im.test(source)) return "SQL";
-  if (/^#!.*(?:ba)?sh/.test(source)) return "Shell";
-  if (/^\s*(?:public\s+class|using\s+System)/m.test(source)) return "C#";
-  return "";
+// Language of a file name (e.g. "main.go" -> "Go"), "" if CodeMirror does not know it.
+export function languageForFile(name) {
+  return LanguageDescription.matchFilename(languages, name)?.name || "";
 }
 
 export function createEditor(parent, hint, hooks = {}) {
@@ -76,6 +68,11 @@ export function createEditor(parent, hint, hooks = {}) {
         }),
         EditorView.domEventHandlers({
           paste(event) {
+            // The page may take over a formatted paste (HTML in the clipboard) before the text is inserted.
+            if (event.clipboardData && hooks.beforePaste?.(event.clipboardData)) {
+              event.preventDefault();
+              return true;
+            }
             const text = event.clipboardData?.getData("text/plain");
             if (text === undefined) return false;
             event.preventDefault();
@@ -91,7 +88,7 @@ export function createEditor(parent, hint, hooks = {}) {
   async function setLanguage(next = choice) {
     choice = next;
     const request = ++generation;
-    const name = next === "auto" ? guess(raw) : next;
+    const name = next === "auto" ? detect(raw).language : next;
     const desc = (next === "auto" && filename && LanguageDescription.matchFilename(languages, filename)) ||
       (name ? LanguageDescription.matchLanguageName(languages, name, true) : null);
     hint.textContent = next === "auto" ? (desc ? `Erkannt: ${desc.name}` : "Erkennung beim Speichern") : "";

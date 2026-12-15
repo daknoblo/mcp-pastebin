@@ -41,9 +41,22 @@ designed for Docker behind an **HTTPS reverse proxy and Cloudflare Access**.
   name, Enter), rename and delete groups on the settings page (gear icon in the
   header). The overview shows them as tabs next to “Alle” and “Ohne
   Gruppe”; the active tab is part of the URL (`?gruppe=…`), and search, sorting
-  and the entry counter work within it. Entries are assigned when created, in
-  the detail view or in bulk (“In Gruppe verschieben”). Deleting a group never
-  deletes entries; they move to “Ohne Gruppe”. Group names are encrypted.
+  and the entry counter work within it. Entries are assigned when created or
+  edited and in the detail view by picking a small label (“Ohne Gruppe” plus one
+  per group; a keyboard-operable radio group, the change is saved at once), or
+  in bulk (“In Gruppe verschieben”). Deleting a group never deletes entries;
+  they move to “Ohne Gruppe”. Group names are encrypted.
+- **Format detection**: “Format” defaults to “Automatisch erkennen”. While you
+  paste or type, the form recognises formatted clipboard HTML (→ text with
+  formatting), clear Markdown features such as headings, lists, links, fences
+  or tables (→ Markdown), source code with its language (→ code) and otherwise
+  plain text, and shows what it found (“Erkannt: Text”). A manual choice always
+  wins; the language field only appears for code. The same rules run on the
+  server for `POST /api/entries` with `type` `auto`.
+- **Editing**: “Bearbeiten” in the detail view reopens the form prefilled
+  (title, content byte-exact, format, language, group, expiry; remove existing
+  files, add new ones). Saving re-encrypts the entry, keeps the creation date and
+  shows “Geändert am”. The title is never replaced automatically while editing.
 - **AI title suggestions** (optional): paste text or read a text file and
   transfer proposes a short German title. Either pin an Azure AI Foundry
   resource with a service principal through `AZURE_*` variables (like ai-ui; the

@@ -266,6 +266,14 @@ Die sechs ursprünglichen MCP-Fragen sind beantwortet (E11–E18). Neu aus der A
 - [ ] **T-64** *(Owner)* `AZURE_*` in die `.env` auf dem VPS eintragen und dem Service Principal auf der Ressource „Cognitive Services OpenAI User“ und „Reader“ zuweisen (siehe README „KI-Titel“).
 - [ ] **T-65** *(optional)* Browser-Test für den Foundry-Modus der Einstellungsseite (heute decken Go-Tests mit Mock-Login/ARM/Chat die Logik ab; die Oberfläche wurde manuell mit Mock geprüft).
 
+### Nachbesserung „Neuer Eintrag: Speichern, Gruppen-Labels, Formaterkennung, Bearbeiten“ ([#17](https://github.com/daknoblo/transfer/pull/17))
+
+- [x] **T-66** Formular „Neuer Eintrag“: Link „KI einrichten“ entfernt; Absende-Knopf heißt „Speichern“ statt „Verschlüsselt speichern“.
+- [x] **T-67** Gruppenauswahl im Formular und in der Detailansicht als Labels (Radio-Gruppe mit sichtbaren Labels, „Ohne Gruppe“ plus je Gruppe, aktives Label in der Akzentfarbe, per Tastatur bedienbar, mobil umbrechend) statt Dropdown; in der Detailansicht speichert der Wechsel sofort mit Bestätigung. Ohne Gruppen entfällt die Auswahl.
+- [x] **T-68** Format „Automatisch erkennen“ als Standard: formatiertes Clipboard-HTML → Text mit Formatierung, deutliche Markdown-Merkmale → Markdown, Code-Merkmale → Quellcode mit Sprache, sonst reiner Text; Anzeige „Erkannt: …“, manuelle Wahl hat Vorrang, Sprache nur bei Quellcode sichtbar. Gemeinsame Regeln und Testfälle für Browser und Server (`internal/detect`), serverseitiger Fallback für `type: "auto"`.
+- [x] **T-69** Detailansicht: Gruppen-Labels und Aktionsknöpfe auf einer Zeile (kein Label darüber), bei vielen Gruppen umbrechend, mobil unter dem Titel.
+- [x] **T-85** Gespeicherte Einträge bearbeiten (nur Web-Oberfläche): Knopf „Bearbeiten“ neben „Eintrag löschen“, Formular „Eintrag bearbeiten“ mit allen Feldern, vorhandene Dateien entfernen und neue hinzufügen, Speichern überschreibt neu verschlüsselt (`PUT /api/entries/<id>`), Erstelldatum bleibt, „Geändert am“ in der Detailansicht, Titel wird beim Bearbeiten nie automatisch ersetzt, „Abbrechen“ führt zurück. MCP `update` bleibt draußen (T-90).
+
 ### Später
 
 - [ ] **T-80** Passphrase-Rotation bzw. Migration (Export/Import); fehlt bewusst im MVP, Passphrase-Wechsel per Umgebung rotiert **nicht**.
@@ -273,11 +281,10 @@ Die sechs ursprünglichen MCP-Fragen sind beantwortet (E11–E18). Neu aus der A
 - [ ] **T-82** GitHub-Releases und Versionierung (heute keine Releases, nur Image-Tags aus `main`/`develop`); Ergänzung zur Version im Footer (T-13), Changelog; Voraussetzung für T-48.
 - [ ] **T-83** Bild-/Dateivorschau (Bilder, PDF) in der Liste.
 - [ ] **T-84** Verschlüsseltes Backup/Export des Datenverzeichnisses als Werkzeug im Container.
-- [ ] **T-85** Gespeicherte Einträge bearbeiten (heute nicht möglich; Voraussetzung für MCP `update`).
 - [ ] **T-86** Bereichs-/Resume-Downloads (heute nicht unterstützt).
 - [ ] **T-87** Gruppen als „nicht über MCP sichtbar“ markieren (heute sehen Agenten alles, E16).
 - [ ] **T-88** Teilen-Links – **bewusst nicht** (E2). Nur aufnehmen, falls der Owner die Entscheidung ändert.
-- [ ] **T-90** MCP `delete` (mit Titelbestätigung) und `update` – vom Owner nicht verlangt; `update` setzt T-85 voraus. Bis dahin Löschen/Bearbeiten nur in der Web-Oberfläche.
+- [ ] **T-90** MCP `delete` (mit Titelbestätigung) und `update` – vom Owner nicht verlangt; Bearbeiten (T-85) gibt es bisher nur in der Web-Oberfläche, `update` über MCP bleibt ausdrücklich draußen.
 - [ ] **T-91** Eigener Upload-Hostname und -Listener nur für `/api/agent/…`, damit der Cloudflare-Service-Token nicht den ganzen Bestand öffnet (siehe Frage 1).
 - [ ] **T-92** Dateien größer als das Agenten-Limit (bis 5 GiB) per curl-Skript mit Chunk-Wiederaufnahme über mehrere Läufe; Limit in den Einstellungen anheben, falls gewünscht.
 

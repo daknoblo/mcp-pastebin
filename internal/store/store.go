@@ -51,6 +51,7 @@ type Entry struct {
 	Language string     `json:"language"`
 	GroupID  string     `json:"group_id"`
 	Created  time.Time  `json:"created"`
+	Modified *time.Time `json:"modified,omitempty"`
 	Expires  *time.Time `json:"expires,omitempty"`
 	Files    []File     `json:"files"`
 	// Pending marks an agent upload that has not been completed yet; such
@@ -220,6 +221,10 @@ func clone(e Entry) Entry {
 		t := *e.Expires
 		e.Expires = &t
 	}
+	if e.Modified != nil {
+		t := *e.Modified
+		e.Modified = &t
+	}
 	return e
 }
 
@@ -260,29 +265,62 @@ func (s *Store) persist(e Entry) error {
 	return nil
 }
 
-func (s *Store) Create(e Entry, now time.Time) (Entry, error) {
+func validateEntry(e Entry, now time.Time) error {
 	if !utf8.ValidString(e.Content) || !utf8.ValidString(e.Title) ||
 		len(e.Content) > config.MaxContentSize || len(e.Title) > 1024 || len(e.Language) > 80 {
-		return Entry{}, fmt.Errorf("%w: Titel oder Inhalt ist zu groß oder kein UTF-8", ErrInvalid)
+		return fmt.Errorf("%w: Titel oder Inhalt ist zu groß oder kein UTF-8", ErrInvalid)
 	}
 	switch e.Type {
 	case "code", "markdown", "rich", "text", "files":
 	default:
-		return Entry{}, fmt.Errorf("%w: unbekannter Typ", ErrInvalid)
+		return fmt.Errorf("%w: unbekannter Typ", ErrInvalid)
 	}
 	if e.Expires != nil && !e.Expires.After(now) {
-		return Entry{}, fmt.Errorf("%w: Ablaufdatum muss in der Zukunft liegen", ErrInvalid)
+		return fmt.Errorf("%w: Ablaufdatum muss in der Zukunft liegen", ErrInvalid)
+	}
+	return nil
+}
+
+func (s *Store) Create(e Entry, now time.Time) (Entry, error) {
+	if err := validateEntry(e, now); err != nil {
+		return Entry{}, err
 	}
 	id, err := NewID()
 	if err != nil {
 		return Entry{}, err
 	}
-	e.ID, e.Created, e.Files, e.Deleted = id, now.UTC(), []File{}, false
+	e.ID, e.Created, e.Modified, e.Files, e.Deleted = id, now.UTC(), nil, []File{}, false
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, ok := s.groups[e.GroupID]; !ok && e.GroupID != "" {
 		return Entry{}, fmt.Errorf("%w: Gruppe existiert nicht", ErrInvalid)
 	}
+	if err := s.persist(e); err != nil {
+		return Entry{}, err
+	}
+	return clone(e), nil
+}
+
+// Update replaces title, content, format, language, group and expiry of an
+// entry and re-encrypts it. ID, creation time and files stay as they are; the
+// search reads the stored entries, so it follows the new content immediately.
+func (s *Store) Update(id string, in Entry, now time.Time) (Entry, error) {
+	if err := validateEntry(in, now); err != nil {
+		return Entry{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e, ok := s.entries[id]
+	if !ValidID(id) || !ok || !alive(e, now) {
+		return Entry{}, ErrNotFound
+	}
+	if _, ok := s.groups[in.GroupID]; !ok && in.GroupID != "" {
+		return Entry{}, fmt.Errorf("%w: Gruppe existiert nicht", ErrInvalid)
+	}
+	e = clone(e)
+	e.Title, e.Type, e.Content, e.Language, e.GroupID, e.Expires = in.Title, in.Type, in.Content, in.Language, in.GroupID, in.Expires
+	changed := now.UTC()
+	e.Modified = &changed
 	if err := s.persist(e); err != nil {
 		return Entry{}, err
 	}

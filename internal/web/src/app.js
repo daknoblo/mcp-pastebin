@@ -1,16 +1,24 @@
 import DOMPurify from "dompurify";
-import { availableLanguages, createEditor } from "./editor.js";
+import { availableLanguages, createEditor, languageForFile } from "./editor.js";
+import { detect } from "./detect.js";
 import { MIN_TYPED_LENGTH, significantlyChanged, snippet } from "./title-model.js";
 
 const $ = id => document.getElementById(id);
 const typeNames = { code: "Quellcode", markdown: "Markdown", rich: "Text mit Formatierung", text: "Reiner Text", files: "Dateien" };
+const detectedNames = { code: "Quellcode", markdown: "Markdown", rich: "Text mit Formatierung", text: "Text", files: "Dateien" };
 const typeIcons = { code: "</>", markdown: "M↓", rich: "Aa", text: "Tx", files: "↗" };
+const pasteSanitize = { FORBID_TAGS: ["style", "img", "video", "audio", "iframe", "object", "form", "input", "svg", "math"], FORBID_ATTR: ["style", "class", "id"] };
 const selected = new Set();
 let config, currentEntry = null, queued = [], uploading = false, activeXHR = null, paused = false, listGeneration = 0;
 let groups = [], titleOwner = "none", titleTimer = 0, titleGeneration = 0, titleAbort = null, lastTitleContent = "";
+// Format detection ("Automatisch erkennen") and edit mode of the entry form.
+let detected = { format: "text", language: "" }, detectTimer = 0, autoRich = false, importName = "";
+let editing = null, editFiles = [], editExpires = "", richDirty = false;
+const removedFiles = new Set();
 const editor = createEditor($("editor"), $("language-hint"), {
-  onChange: () => scheduleTitle("typing"),
-  onPaste: () => scheduleTitle("paste"),
+  onChange: () => { scheduleTitle("typing"); scheduleDetect(); },
+  onPaste: () => { importName = ""; scheduleTitle("paste"); scheduleDetect(0); },
+  beforePaste: richPaste,
 });
 
 function notice(text, error = false) {
@@ -76,13 +84,18 @@ function newEntry() {
 }
 async function openNew() {
   show("new");
+  if (editing) await resetForm();
   await refreshGroups();
-  fillGroupSelect($("group"), currentGroup(), "Ohne Gruppe");
+  renderPills($("group"), "entry-group", currentGroup());
   $("title").focus();
 }
 async function route() {
   const params = new URLSearchParams(location.search);
-  if (location.pathname.startsWith("/entry/")) {
+  const edit = location.pathname.startsWith("/entry/") && params.has("bearbeiten");
+  if (editing && !edit) await resetForm();
+  if (edit) {
+    await openEdit(location.pathname.split("/")[2]);
+  } else if (location.pathname.startsWith("/entry/")) {
     await loadEntry(location.pathname.split("/")[2]);
   } else if (location.pathname === "/einstellungen") {
     await loadSettings();
@@ -111,6 +124,30 @@ function fillGroupSelect(select, selectedID, noneLabel, extra = []) {
     select.append(option);
   }
   select.value = groups.some(g => g.id === selectedID) ? selectedID : "";
+}
+// Group choice as small labels: a radio group with visible labels ("Ohne Gruppe" plus one per
+// group). Without any group there is nothing to choose, so the container is hidden.
+function renderPills(container, name, selectedID, onChange) {
+  container.replaceChildren();
+  container.setAttribute("role", "radiogroup");
+  container.setAttribute("aria-label", "Gruppe");
+  const current = groups.some(g => g.id === selectedID) ? selectedID : "";
+  for (const choice of [{ id: "", name: "Ohne Gruppe" }, ...groups]) {
+    const label = element("label", "pill");
+    const input = document.createElement("input");
+    input.type = "radio";
+    input.name = name;
+    input.value = choice.id;
+    input.checked = choice.id === current;
+    if (onChange) input.addEventListener("change", () => onChange(choice.id));
+    label.append(input, element("span", "", choice.name));
+    container.append(label);
+  }
+  const empty = groups.length === 0;
+  (container.closest("fieldset") || container).hidden = empty;
+}
+function pillValue(container) {
+  return container.querySelector("input:checked")?.value ?? "";
 }
 
 function updateSelected() {
@@ -233,13 +270,73 @@ async function submitGroupAdd() {
   }
 }
 
+function effectiveFormat() {
+  const choice = $("type").value;
+  return choice === "auto" ? detected.format : choice;
+}
+// A file name given at import (original.go, note.md) is a stronger hint than the content.
+function detectContent() {
+  if (importName) {
+    if (/\.(md|markdown)$/i.test(importName)) return { format: "markdown", language: "" };
+    if (/\.(txt|log)$/i.test(importName)) return { format: "text", language: "" };
+    const language = languageForFile(importName);
+    if (language) return { format: "code", language };
+  }
+  return detect(editor.getText());
+}
+const formatKey = () => `${detected.format}/${detected.language}`;
+// Re-runs the detection while the format is "Automatisch erkennen"; a manual choice is never touched.
+async function detectNow(force = false) {
+  if ($("type").value !== "auto") return;
+  const before = formatKey();
+  if (autoRich && $("rich-editor").innerText.trim()) detected = { format: "rich", language: "" };
+  else {
+    autoRich = false;
+    detected = detectContent();
+  }
+  if (force || formatKey() !== before) await setFormat();
+  else updateFormatHint();
+}
+function scheduleDetect(delay = 300) {
+  clearTimeout(detectTimer);
+  if ($("type").value !== "auto") return;
+  detectTimer = setTimeout(() => detectNow().catch(handleError), delay);
+}
+function updateFormatHint() {
+  const kind = effectiveFormat();
+  const empty = kind === "rich" ? !$("rich-editor").innerText.trim() : !editor.getText().trim();
+  $("format-hint").textContent = $("type").value !== "auto" ? ""
+    : empty ? "Wird anhand des Inhalts erkannt."
+      : `Erkannt: ${detectedNames[kind]}${kind === "code" && detected.language ? ` (${detected.language})` : ""}`;
+}
 function setFormat() {
-  const type = $("type").value;
-  $("source-panel").hidden = type === "rich" || type === "files";
-  $("rich-panel").hidden = type !== "rich";
-  $("language-field").hidden = type !== "code";
-  $("import-source").hidden = type === "rich" || type === "files";
-  return editor.setLanguage(type === "markdown" ? "Markdown" : type === "code" ? $("language").value : "");
+  const kind = effectiveFormat();
+  $("source-panel").hidden = kind === "rich" || kind === "files";
+  $("rich-panel").hidden = kind !== "rich";
+  $("language-field").hidden = kind !== "code";
+  $("import-source").hidden = kind === "rich" || kind === "files";
+  updateFormatHint();
+  return editor.setLanguage(kind === "markdown" ? "Markdown" : kind === "code" ? $("language").value : "");
+}
+// Clipboard HTML with real formatting (not just spans from a code editor) becomes "Text mit
+// Formatierung" - only into an empty editor, so no typed text is ever converted or lost.
+function richPaste(data) {
+  if ($("type").value !== "auto" || editor.getText().trim() || data.types.includes("vscode-editor-data")) return false;
+  const html = data.getData("text/html");
+  if (!html) return false;
+  const safe = DOMPurify.sanitize(html, pasteSanitize);
+  const body = new DOMParser().parseFromString(safe, "text/html").body;
+  if (body.querySelector("pre") || !body.querySelector("h1,h2,h3,h4,h5,h6,b,strong,em,i,u,ul,ol,table,blockquote,a[href]")) return false;
+  autoRich = true;
+  richDirty = true;
+  detected = { format: "rich", language: "" };
+  $("rich-editor").innerHTML = safe;
+  setFormat().catch(handleError);
+  $("rich-editor").focus();
+  getSelection().selectAllChildren($("rich-editor"));
+  getSelection().collapseToEnd();
+  scheduleTitle("paste");
+  return true;
 }
 function validateFiles(files) {
   for (const file of files) {
@@ -277,34 +374,141 @@ function bindDropzone(id, inputID, receive) {
   zone.addEventListener("drop", task(async e => { await receive([...e.dataTransfer.files]); }));
 }
 
+function setFormMode() {
+  const edit = Boolean(editing);
+  $("form-eyebrow").textContent = edit ? "ÄNDERN" : "ETWAS ABLEGEN";
+  $("form-heading").textContent = edit ? "Eintrag bearbeiten" : "Neuer Eintrag";
+  $("form-intro").textContent = edit
+    ? "Beim Speichern wird der Eintrag neu verschlüsselt. Erstelldatum und Dateien bleiben erhalten."
+    : "Ohne Ablaufdatum bleibt dein Eintrag dauerhaft erhalten.";
+  $("cancel-edit").hidden = !edit;
+  $("edit-files").hidden = !edit;
+}
+async function resetForm() {
+  clearTimeout(detectTimer);
+  editing = null;
+  editFiles = [];
+  removedFiles.clear();
+  queued = [];
+  richDirty = autoRich = false;
+  importName = "";
+  detected = { format: "text", language: "" };
+  $("create-form").reset();
+  $("language").querySelectorAll("option[data-extra]").forEach(option => option.remove());
+  resetTitle();
+  $("rich-editor").replaceChildren();
+  await editor.setText("");
+  setFormMode();
+  renderQueue();
+  renderEditFiles();
+  await setFormat();
+}
+function renderEditFiles() {
+  $("edit-files").replaceChildren();
+  for (const file of editFiles) {
+    const removed = removedFiles.has(file.id);
+    const row = element("div", `file-row${removed ? " removed" : ""}`);
+    const info = element("div", "file-info");
+    const state = removed ? "Wird beim Speichern entfernt" : file.complete ? bytes(file.size) : `${bytes(file.offset)} von ${bytes(file.size)} · Upload unvollständig`;
+    info.append(element("div", "file-name", file.name), element("div", "file-state", state));
+    const toggle = element("button", removed ? "secondary" : "secondary danger", removed ? "Behalten" : "Entfernen");
+    toggle.type = "button";
+    toggle.addEventListener("click", () => { removed ? removedFiles.delete(file.id) : removedFiles.add(file.id); renderEditFiles(); });
+    row.append(info, toggle);
+    $("edit-files").append(row);
+  }
+}
+const pad = n => String(n).padStart(2, "0");
+function localInput(iso) {
+  const d = new Date(iso);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+function selectLanguage(value) {
+  const select = $("language");
+  const match = [...select.options].find(option => option.value.toLowerCase() === (value || "auto").toLowerCase());
+  if (match) return void (select.value = match.value);
+  const extra = Object.assign(element("option", "", value), { value });
+  extra.dataset.extra = "1";
+  select.append(extra);
+  select.value = value;
+}
+// Opens the entry form prefilled with an existing entry. Content is taken over exactly
+// (CodeMirror tracks the raw text; untouched rich text is sent back unchanged).
+async function openEdit(id) {
+  const [entry] = await Promise.all([api(`/api/entries/${encodeURIComponent(id)}`), refreshGroups()]);
+  if (uploading) throw new Error("Bitte den laufenden Upload zuerst pausieren.");
+  show("new");
+  await resetForm();
+  editing = currentEntry = entry;
+  editFiles = entry.files;
+  setFormMode();
+  renderEditFiles();
+  $("title").value = entry.title;
+  titleOwner = "user";
+  $("type").value = entry.type;
+  selectLanguage(entry.language);
+  if (entry.type === "rich") $("rich-editor").innerHTML = DOMPurify.sanitize(entry.content, pasteSanitize);
+  else if (entry.type !== "files") await editor.setText(entry.content);
+  renderPills($("group"), "entry-group", entry.group_id);
+  editExpires = entry.expires ? localInput(entry.expires) : "";
+  $("expires").value = editExpires;
+  await setFormat();
+  $("title").focus();
+}
+function expiresValue() {
+  const value = $("expires").value;
+  if (!value) return null;
+  // An untouched expiry keeps its exact stored time (the field only shows minutes).
+  return editing?.expires && value === editExpires ? editing.expires : new Date(value).toISOString();
+}
+
 async function saveEntry(event) {
   event.preventDefault();
   $("save").disabled = true;
   notice("");
   try {
     validateFiles(queued);
-    const kind = $("type").value;
-    const content = kind === "rich" ? $("rich-editor").innerHTML : kind === "files" ? "" : editor.getText();
+    await detectNow(true);
+    let kind = effectiveFormat();
+    const hasFiles = queued.length > 0 || editFiles.some(file => !removedFiles.has(file.id));
+    if (kind === "text" && $("type").value === "auto" && hasFiles && !editor.getText().trim()) kind = "files";
+    const content = kind === "files" ? "" : kind === "rich" ? richContent() : editor.getText();
     if (new TextEncoder().encode(content).length > config.max_content) throw new Error("Textinhalt darf maximal 10 MiB groß sein.");
+    let language = "";
+    if (kind === "code") language = $("language").value === "auto" ? detectContent().language || "auto" : $("language").value;
     abortTitle();
-    const entry = await api("/api/entries", {
-      method: "POST",
-      body: { title: $("title").value, type: kind, content, language: kind === "code" ? $("language").value : "", group_id: $("group").value, expires: $("expires").value ? new Date($("expires").value).toISOString() : null },
-    });
+    const body = { title: $("title").value, type: kind, content, language, group_id: pillValue($("group")), expires: expiresValue() };
+    const wasEditing = editing;
+    const entry = wasEditing ? await api(`/api/entries/${wasEditing.id}`, { method: "PUT", body }) : await api("/api/entries", { method: "POST", body });
+    for (const fileID of removedFiles) await api(`/api/entries/${entry.id}/files/${fileID}`, { method: "DELETE" });
     history.pushState({}, "", `/entry/${entry.id}`);
     const files = queued;
-    queued = [];
-    $("create-form").reset();
-    resetTitle();
-    $("rich-editor").replaceChildren();
-    await editor.setText("");
-    await setFormat();
-    renderQueue();
+    await resetForm();
     await loadEntry(entry.id);
     if (files.length) await uploadFiles(files);
-    else notice("Eintrag wurde verschlüsselt gespeichert.");
+    else notice(wasEditing ? "Änderungen wurden verschlüsselt gespeichert." : "Eintrag wurde verschlüsselt gespeichert.");
   } finally {
     $("save").disabled = false;
+  }
+}
+function richContent() {
+  return editing?.type === "rich" && !richDirty ? editing.content : $("rich-editor").innerHTML;
+}
+async function cancelEdit() {
+  const id = editing.id;
+  history.pushState({}, "", `/entry/${id}`);
+  await resetForm();
+  await loadEntry(id);
+}
+async function changeGroup(value) {
+  try {
+    const updated = await api(`/api/entries/${currentEntry.id}`, { method: "PATCH", body: { group_id: value } });
+    currentEntry.group_id = updated.group_id;
+    const name = groups.find(g => g.id === value)?.name;
+    notice(name ? `Gruppe „${name}“ gespeichert.` : "Eintrag ist jetzt ohne Gruppe.");
+  } catch (error) {
+    renderPills($("detail-group"), "detail-group", currentEntry.group_id, task(changeGroup));
+    throw error;
   }
 }
 
@@ -312,10 +516,10 @@ async function loadEntry(id) {
   const [entry] = await Promise.all([api(`/api/entries/${encodeURIComponent(id)}`), refreshGroups()]);
   currentEntry = entry;
   show("detail");
-  fillGroupSelect($("detail-group"), entry.group_id, "Ohne Gruppe");
+  renderPills($("detail-group"), "detail-group", entry.group_id, task(changeGroup));
   $("detail-title").textContent = entry.title || "Ohne Titel";
   $("detail-type").textContent = typeNames[entry.type];
-  $("detail-meta").textContent = `Erstellt am ${date(entry.created)} · ${entry.expires ? `Läuft ab: ${date(entry.expires)}` : "Wird nie automatisch gelöscht"}`;
+  $("detail-meta").textContent = `Erstellt am ${date(entry.created)}${entry.modified ? ` · Geändert am ${date(entry.modified)}` : ""} · ${entry.expires ? `Läuft ab: ${date(entry.expires)}` : "Wird nie automatisch gelöscht"}`;
   $("detail-content").hidden = entry.type === "files" && !entry.content;
   $("rendered").className = `rendered ${entry.type === "text" ? "plain" : entry.type}`;
   if (entry.type === "text") $("rendered").textContent = entry.content;
@@ -392,7 +596,7 @@ async function uploadFiles(files) {
   uploading = true;
   paused = false;
   $("upload-panel").hidden = false;
-  $("delete-entry").disabled = true;
+  $("delete-entry").disabled = $("edit-entry").disabled = true;
   notice("");
   let uploadError;
   try {
@@ -415,7 +619,7 @@ async function uploadFiles(files) {
     activeXHR = null;
     uploading = false;
     $("upload-panel").hidden = true;
-    $("delete-entry").disabled = false;
+    $("delete-entry").disabled = $("edit-entry").disabled = false;
   }
   try { await loadEntry(entryID); } catch (error) {
     if (!uploadError) throw error;
@@ -442,7 +646,7 @@ async function copyFormatted() {
 }
 
 function titleContent() {
-  const kind = $("type").value;
+  const kind = effectiveFormat();
   if (kind === "files") return "";
   return kind === "rich" ? $("rich-editor").innerText : editor.getText();
 }
@@ -661,9 +865,13 @@ async function start() {
   $("nav-new").addEventListener("click", task(newEntry));
   $("empty-new").addEventListener("click", task(newEntry));
   $("create-form").addEventListener("submit", task(saveEntry));
-  $("type").addEventListener("change", task(setFormat));
+  $("type").addEventListener("change", task(async () => {
+    autoRich = $("type").value === "auto" && !editor.getText().trim() && Boolean($("rich-editor").innerText.trim());
+    if ($("type").value === "auto") await detectNow(true);
+    else await setFormat();
+  }));
   $("language").addEventListener("change", task(() => editor.setLanguage($("language").value)));
-  editor.view.contentDOM.addEventListener("blur", task(() => $("type").value === "code" ? editor.setLanguage($("language").value) : null));
+  editor.view.contentDOM.addEventListener("blur", task(() => effectiveFormat() === "code" ? editor.setLanguage($("language").value) : null));
   $("title").addEventListener("input", () => { abortTitle(); titleOwner = "user"; });
   $("title-regenerate").addEventListener("click", () => { clearTimeout(titleTimer); requestTitle("manual").catch(() => setTitleStatus("")); });
   $("import-source").addEventListener("click", () => $("source-file").click());
@@ -674,6 +882,8 @@ async function start() {
     if (file.size > config.max_content) throw new Error("Textdatei darf maximal 10 MiB groß sein.");
     const source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await file.arrayBuffer());
     await editor.setText(source, file.name);
+    importName = file.name;
+    await detectNow(true);
     notice("Textdatei wurde ohne Änderungen eingelesen.");
     scheduleTitle("paste");
   }));
@@ -688,12 +898,11 @@ async function start() {
     event.preventDefault();
     const html = event.clipboardData.getData("text/html");
     if (html) {
-      const safe = DOMPurify.sanitize(html, { FORBID_TAGS: ["style", "img", "video", "audio", "iframe", "object", "form", "input", "svg", "math"], FORBID_ATTR: ["style", "class", "id"] });
-      document.execCommand("insertHTML", false, safe);
+      document.execCommand("insertHTML", false, DOMPurify.sanitize(html, pasteSanitize));
     } else document.execCommand("insertText", false, event.clipboardData.getData("text/plain"));
     scheduleTitle("paste");
   });
-  $("rich-editor").addEventListener("input", () => scheduleTitle("typing"));
+  $("rich-editor").addEventListener("input", () => { richDirty = true; scheduleTitle("typing"); scheduleDetect(); });
   $("rich-editor").addEventListener("drop", event => event.preventDefault());
   bindDropzone("new-dropzone", "new-file-input", queueFiles);
   bindDropzone("detail-dropzone", "detail-file-input", uploadFiles);
@@ -711,11 +920,6 @@ async function start() {
     if (target === "-" || !selected.size) return;
     await moveEntries([...selected], target);
     await loadList();
-  }));
-  $("detail-group").addEventListener("change", task(async () => {
-    const updated = await api(`/api/entries/${currentEntry.id}`, { method: "PATCH", body: { group_id: $("detail-group").value } });
-    currentEntry.group_id = updated.group_id;
-    notice("Gruppe wurde geändert.");
   }));
   $("group-add-open").addEventListener("click", openGroupAdd);
   $("group-add-form").addEventListener("submit", task(async event => {
@@ -777,6 +981,13 @@ async function start() {
     await api("/api/entries/delete", { method: "POST", body: { ids: [...selected] } });
     await loadList();
   }));
+  $("edit-entry").addEventListener("click", task(async () => {
+    if (uploading) throw new Error("Bitte den laufenden Upload zuerst pausieren.");
+    history.pushState({}, "", `/entry/${currentEntry.id}?bearbeiten`);
+    notice("");
+    await openEdit(currentEntry.id);
+  }));
+  $("cancel-edit").addEventListener("click", task(cancelEdit));
   $("delete-entry").addEventListener("click", task(async () => {
     if (!confirm("Diesen Eintrag einschließlich aller Dateien unwiderruflich löschen?")) return;
     await api(`/api/entries/${currentEntry.id}`, { method: "DELETE" });

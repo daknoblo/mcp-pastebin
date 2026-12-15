@@ -1,0 +1,125 @@
+{
+  "min_score": 5,
+  "shebang": {
+    "sh": "Shell", "bash": "Shell", "zsh": "Shell", "ksh": "Shell", "dash": "Shell",
+    "python": "Python", "node": "JavaScript", "deno": "JavaScript", "bun": "JavaScript",
+    "ruby": "Ruby", "perl": "Perl", "php": "PHP", "pwsh": "PowerShell", "powershell": "PowerShell"
+  },
+  "languages": [
+    { "name": "Go", "patterns": [
+      { "re": "^package \\w+\\s*$", "w": 4 },
+      { "re": "^import \\(\\s*$", "w": 4 },
+      { "re": "^import \"[^\"]+\"\\s*$", "w": 4 },
+      { "re": "^func (\\(\\w+ \\*?\\w+\\) )?\\w+\\(.*\\).*\\{\\s*$", "w": 4 },
+      { "re": "^type \\w+ (struct|interface) \\{", "w": 4 },
+      { "re": "\\w :?= .+", "w": 1 },
+      { "re": "\\bfmt\\.\\w+\\(", "w": 3 },
+      { "re": "\\berr != nil\\b", "w": 3 }
+    ]},
+    { "name": "Python", "patterns": [
+      { "re": "^def \\w+\\(.*\\):\\s*$", "w": 4 },
+      { "re": "^\\s*class \\w+(\\(.*\\))?:\\s*$", "w": 4 },
+      { "re": "^(from [\\w.]+ import .+|import [\\w.]+( as \\w+)?)\\s*$", "w": 3 },
+      { "re": "^if __name__ == ['\"]__main__['\"]:", "w": 5 },
+      { "re": "^\\s*(elif .+|else|try|except( \\w+)?( as \\w+)?|finally):\\s*$", "w": 3 },
+      { "re": "^\\s*(for \\w+ in .+|while .+|with .+):\\s*$", "w": 1 },
+      { "re": "\\bself\\.\\w+", "w": 1 },
+      { "re": "^\\s*print\\(.*\\)\\s*$", "w": 2 }
+    ]},
+    { "name": "Shell", "patterns": [
+      { "re": "^\\s*(sudo|apt|apt-get|brew|yum|dnf|systemctl|docker|kubectl|git|npm|pnpm|yarn|pip|pip3|curl|wget|chmod|chown|mkdir|cd|ls|cp|mv|rm|cat|grep|sed|awk|export|source|echo)\\s+[-./\\w$\"'~]", "w": 2 },
+      { "re": "\\$\\{?[A-Za-z_]\\w*\\}?", "w": 1 },
+      { "re": "^\\s*(if|while) .*; then\\s*$", "w": 4 },
+      { "re": "^\\s*for \\w+ in .+; do\\s*$", "w": 4 },
+      { "re": "^\\s*fi\\s*$", "w": 3 },
+      { "re": "^\\s*done\\s*$", "w": 2 },
+      { "re": "\\s(&&|\\|\\|)\\s", "w": 1 },
+      { "re": "^[A-Z_][A-Z0-9_]*=\\S*\\s*$", "w": 2 }
+    ]},
+    { "name": "PowerShell", "patterns": [
+      { "re": "\\b(Get|Set|New|Remove|Move|Copy|Invoke|Write|Start|Stop|Import|Export|Select|Test|Out)-[A-Z]\\w+", "w": 2, "max": 3 },
+      { "re": "\\s-(Path|Force|Recurse|Name|ErrorAction|Filter|Value|ItemType|Destination)\\b", "w": 3 },
+      { "re": "\\|\\s*(Where|ForEach|Select|Sort|Out)-Object", "w": 4 },
+      { "re": "^\\s*\\$\\w+\\s*=\\s*.+", "w": 2 },
+      { "re": "^\\s*param\\(", "w": 4 }
+    ]},
+    { "name": "JavaScript", "patterns": [
+      { "re": "^\\s*(const|let|var)\\s+[\\w{\\[]\\S*\\s*=", "w": 3 },
+      { "re": "\\)\\s*=>\\s*[{\\w(]", "w": 2 },
+      { "re": "\\bfunction\\s*\\w*\\s*\\(.*\\)\\s*\\{", "w": 4 },
+      { "re": "\\bconsole\\.(log|error|warn)\\(", "w": 4 },
+      { "re": "\\brequire\\(['\"]", "w": 3 },
+      { "re": "^import .+ from ['\"][^'\"]+['\"];?\\s*$", "w": 4 },
+      { "re": "^export (default |const |function |class )", "w": 3 },
+      { "re": "\\b(document|window)\\.\\w+", "w": 2 },
+      { "re": "===|!==", "w": 2 }
+    ]},
+    { "name": "HTML", "patterns": [
+      { "re": "^\\s*<!doctype html", "w": 10, "i": true },
+      { "re": "^\\s*<html\\b", "w": 8, "i": true },
+      { "re": "^\\s*<[a-z][\\w-]*(\\s[^>]*)?>", "w": 2, "max": 3 },
+      { "re": "</[a-z][\\w-]*>\\s*$", "w": 2 }
+    ]},
+    { "name": "XML", "patterns": [
+      { "re": "^\\s*<\\?xml ", "w": 10 }
+    ]},
+    { "name": "SQL", "patterns": [
+      { "re": "^\\s*SELECT\\s+.+\\s+FROM\\s+\\w+", "w": 5 },
+      { "re": "^\\s*select\\s+(\\*|[\\w.]+(\\s*,\\s*[\\w.]+)*)\\s+from\\s+\\w+", "w": 3 },
+      { "re": "^\\s*INSERT\\s+INTO\\s", "w": 5 },
+      { "re": "^\\s*(CREATE|ALTER|DROP)\\s+(TABLE|INDEX|VIEW|DATABASE)\\b", "w": 5 },
+      { "re": "^\\s*(UPDATE\\s+\\w+\\s+SET|DELETE\\s+FROM)\\s", "w": 5 },
+      { "re": "\\b(WHERE|GROUP BY|ORDER BY|LEFT JOIN|INNER JOIN)\\b", "w": 2 }
+    ]},
+    { "name": "Java", "patterns": [
+      { "re": "^\\s*package [\\w.]+;\\s*$", "w": 4 },
+      { "re": "^\\s*import (java|javax)\\.[\\w.*]+;", "w": 5 },
+      { "re": "^\\s*(public|private|protected)\\s+(static\\s+)?(final\\s+)?(class|interface|enum)\\s+\\w+", "w": 3 },
+      { "re": "\\bpublic static void main\\(", "w": 5 },
+      { "re": "\\bSystem\\.out\\.print", "w": 5 },
+      { "re": "@Override\\b", "w": 3 }
+    ]},
+    { "name": "C#", "patterns": [
+      { "re": "^\\s*using System[\\w.]*;", "w": 5 },
+      { "re": "^\\s*namespace [\\w.]+", "w": 3 },
+      { "re": "^\\s*(public|private|internal)\\s+(static\\s+)?(async\\s+)?(class|struct|interface|enum|record)\\s+\\w+", "w": 3 },
+      { "re": "\\bConsole\\.Write(Line)?\\(", "w": 4 },
+      { "re": "\\{ get; (private )?set; \\}", "w": 5 }
+    ]},
+    { "name": "C++", "patterns": [
+      { "re": "^\\s*#include\\s*[<\"][\\w./]+[>\"]", "w": 3 },
+      { "re": "^\\s*#include\\s*<(iostream|vector|string|map|memory|algorithm)>", "w": 3 },
+      { "re": "\\bstd::\\w+", "w": 3 },
+      { "re": "\\bcout\\s*<<", "w": 3 }
+    ]},
+    { "name": "C", "patterns": [
+      { "re": "^\\s*#include\\s*[<\"][\\w./]+[>\"]", "w": 3 },
+      { "re": "^\\s*#include\\s*<(stdio|stdlib|string|stdint|unistd)\\.h>", "w": 3 },
+      { "re": "^\\s*int main\\(", "w": 4 },
+      { "re": "\\bprintf\\(", "w": 3 }
+    ]},
+    { "name": "Rust", "patterns": [
+      { "re": "^\\s*(pub )?fn \\w+(<.*>)?\\(.*\\)( -> .+)? \\{\\s*$", "w": 5 },
+      { "re": "\\blet mut \\w+", "w": 4 },
+      { "re": "^\\s*use [\\w:]+(::\\{.*\\})?;\\s*$", "w": 4 },
+      { "re": "\\bprintln!\\(", "w": 4 },
+      { "re": "^\\s*(pub )?(struct|enum|impl|trait) \\w+", "w": 3 }
+    ]},
+    { "name": "PHP", "patterns": [
+      { "re": "^<\\?php", "w": 10 },
+      { "re": "^\\s*\\$\\w+\\s*=\\s*.+;\\s*$", "w": 2 },
+      { "re": "\\becho\\s+['\"$]", "w": 2 }
+    ]},
+    { "name": "Ruby", "patterns": [
+      { "re": "^\\s*def \\w+[?!]?(\\(.*\\))?\\s*$", "w": 3 },
+      { "re": "^\\s*end\\s*$", "w": 3 },
+      { "re": "\\bputs\\s+['\"]", "w": 3 },
+      { "re": "^\\s*require ['\"]", "w": 3 },
+      { "re": "\\bdo \\|\\w+\\|\\s*$", "w": 4 }
+    ]},
+    { "name": "Dockerfile", "patterns": [
+      { "re": "^FROM \\S+( AS \\w+)?\\s*$", "w": 5 },
+      { "re": "^(RUN|COPY|ADD|CMD|ENTRYPOINT|WORKDIR|EXPOSE|ENV|ARG) \\S", "w": 2, "max": 3 }
+    ]}
+  ]
+}

@@ -32,6 +32,17 @@ without `group_id` simply belong to “Ohne Gruppe”, and a `group_id` whose gr
 no longer exists is treated the same way. Deleting a group rewrites its entries
 and removes the group in one SQLite transaction, so entries are never lost.
 
+## Format detection and editing
+
+`internal/detect` guesses Markdown, source code (with language) or plain text from
+content. Its language rules (`rules.json`) and test cases (`cases.json`) are shared
+with the browser (`internal/web/src/detect.js`, bundled by esbuild), and both
+implementations run the same cases, so the live detection in the form and the server
+fallback for `type: "auto"` agree. Rich text is decided in the browser only, from
+formatted clipboard HTML. `PUT /api/entries/<id>` (`Store.Update`) overwrites the
+editable fields of an entry, re-encrypts it and sets `modified`; the in-memory search
+map reads the stored entries, so it follows the new content at once.
+
 ## MCP for agents
 
 `internal/mcpserver` runs a second, unpublished listener (`TRANSFER_MCP_ADDR`) in the same

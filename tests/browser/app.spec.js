@@ -169,6 +169,20 @@ async function pasteIntoEditor(page, text) {
     document.querySelector(".cm-content").dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }));
   }, text);
 }
+async function pasteHTML(page, html, text) {
+  await page.locator(".cm-content").click();
+  await page.evaluate(([h, t]) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/html", h);
+    clipboardData.setData("text/plain", t);
+    document.querySelector(".cm-content").dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }));
+  }, [html, text]);
+}
+async function clearEditor(page) {
+  await page.locator(".cm-content").click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.press("Delete");
+}
 // Minimal OpenAI-compatible endpoint; the app server reaches it on loopback.
 async function mockAI(status = 200, answer = "Mock-Titel zur Eingabe") {
   const state = { calls: 0, bodies: [], status };
@@ -239,15 +253,15 @@ test("groups: settings CRUD, tabs filter with search, URL state and deletion wit
   // A new entry defaults to the active tab; the group can be changed in the detail view.
   await tabs.getByRole("link", { name: /^Tab-Familie/ }).click();
   await page.getByRole("button", { name: "+ Neuer Eintrag" }).click();
-  await expect(page.locator("#group")).toHaveValue(family);
+  await expect(page.locator("#group").getByRole("radio", { name: "Tab-Familie" })).toBeChecked();
   await page.getByLabel("Titel (optional)").fill("Tabtest Delta");
   await page.getByRole("combobox", { name: "Format", exact: true }).selectOption("text");
   await pasteIntoEditor(page, "Delta Inhalt");
   await page.getByRole("button", { name: "Speichern" }).click();
   await expect(page.locator("#detail-title")).toHaveText("Tabtest Delta");
-  await expect(page.locator("#detail-group")).toHaveValue(family);
-  await page.locator("#detail-group").selectOption(work);
-  await expect(page.locator("#notice")).toContainText("Gruppe wurde geändert");
+  await expect(page.locator("#detail-group").getByRole("radio", { name: "Tab-Familie" })).toBeChecked();
+  await page.locator("#detail-group").getByRole("radio", { name: "Tab-Arbeit" }).check();
+  await expect(page.locator("#notice")).toContainText("Gruppe „Tab-Arbeit“ gespeichert");
   expect((await api(request, "GET", `/api/entries/${page.url().split("/").pop()}`)).group_id).toBe(work);
 
   // Move selected entries from the list.
@@ -273,8 +287,11 @@ test("groups: settings CRUD, tabs filter with search, URL state and deletion wit
   await expect(page.locator("#entries .entry-row", { hasText: "Tabtest Delta" })).toHaveCount(1);
 });
 
-test("new entry form: language and format share a row below the title, import button sits beside the title", async ({ page }) => {
+test("new entry form: format and language share a row below the title, groups are labels, import button sits beside the title", async ({ page, request }) => {
+  await api(request, "POST", "/api/groups", { name: "Layout-Gruppe" });
   await page.goto("/?neu");
+  await expect(page.getByRole("combobox", { name: "Format", exact: true })).toHaveValue("auto");
+  await expect(page.locator("#language")).toBeHidden();
   await page.getByRole("combobox", { name: "Format", exact: true }).selectOption("code");
   const box = async locator => (await locator.boundingBox());
   const title = await box(page.locator("#title"));
@@ -284,17 +301,17 @@ test("new entry form: language and format share a row below the title, import bu
   const group = await box(page.locator("#group"));
   expect(Math.abs(importButton.y - title.y)).toBeLessThan(12);
   expect(importButton.x).toBeGreaterThan(title.x + title.width);
-  expect(language.y).toBeGreaterThan(title.y + title.height);
+  expect(format.y).toBeGreaterThan(title.y + title.height);
   expect(Math.abs(language.y - format.y)).toBeLessThan(2);
-  expect(Math.abs(format.y - group.y)).toBeLessThan(2);
-  expect(language.x).toBeLessThan(format.x);
+  expect(format.x).toBeLessThan(language.x);
+  expect(group.y).toBeGreaterThan(format.y + format.height);
   await page.getByRole("combobox", { name: "Format", exact: true }).selectOption("rich");
   await expect(page.locator("#import-source")).toBeHidden();
   await expect(page.locator("#language")).toBeHidden();
 
   await page.setViewportSize({ width: 375, height: 800 });
   await page.getByRole("combobox", { name: "Format", exact: true }).selectOption("code");
-  const narrow = await Promise.all(["#title", "#language", "#type", "#group", "#import-source"].map(id => box(page.locator(id))));
+  const narrow = await Promise.all(["#title", "#type", "#language", "#group", "#import-source"].map(id => box(page.locator(id))));
   for (const b of narrow) expect(b.x + b.width).toBeLessThanOrEqual(375);
   expect(narrow[2].y).toBeGreaterThan(narrow[1].y);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
@@ -544,4 +561,216 @@ test("agent upload limit: default 100 MiB, saved in the settings, capped by the 
 test("footer shows the build version", async ({ page }) => {
   await page.goto("/");
   await expect(page.locator("footer")).toContainText(/transfer (v\d+\.\d+\.\d+|dev|latest)/);
+});
+
+test("format detection: prose, Markdown and code are recognised, HTML paste becomes rich text, a manual choice wins", async ({ page, request }) => {
+  await page.goto("/?neu");
+  const hint = page.locator("#format-hint");
+  const format = page.getByRole("combobox", { name: "Format", exact: true });
+  await expect(format).toHaveValue("auto");
+  await expect(format.locator("option:checked")).toHaveText("Automatisch erkennen");
+  await expect(page.locator("#language-field")).toBeHidden();
+
+  await pasteIntoEditor(page, "Können wir mit Starten, sobald GRS verfügbar ist, sollten wir in Prod aber darauf wechseln.");
+  await expect(hint).toHaveText("Erkannt: Text");
+  await expect(page.locator("#language-field")).toBeHidden();
+
+  await clearEditor(page);
+  await pasteIntoEditor(page, "# Sprint-Notizen\n\n- Release verschoben\n- Doku ergänzen\n\nMehr im [Wiki](https://example.org).");
+  await expect(hint).toHaveText("Erkannt: Markdown");
+  await expect(page.locator("#language-field")).toBeHidden();
+
+  // Typing is detected as well (debounced); code shows its language.
+  await clearEditor(page);
+  await page.keyboard.insertText("package main\n\nimport \"fmt\"\n\nfunc main() {\n\tfmt.Println(\"hallo\")\n}\n");
+  await expect(hint).toHaveText("Erkannt: Quellcode (Go)");
+  await expect(page.locator("#language-field")).toBeVisible();
+  await expect(page.locator("#language-hint")).toHaveText("Erkannt: Go");
+
+  await clearEditor(page);
+  await pasteIntoEditor(page, "#!/bin/bash\nset -eu\necho \"fertig\"\n");
+  await expect(hint).toHaveText("Erkannt: Quellcode (Shell)");
+  await clearEditor(page);
+  await pasteIntoEditor(page, "import os\n\ndef main():\n    print(os.getcwd())\n\nif __name__ == '__main__':\n    main()\n");
+  await expect(hint).toHaveText("Erkannt: Quellcode (Python)");
+  await clearEditor(page);
+  await pasteIntoEditor(page, "Ein ganz normaler deutscher Satz ohne jede Technik.");
+  await expect(hint).toHaveText("Erkannt: Text");
+  await expect(page.locator("#language-field")).toBeHidden();
+
+  // A manual format is never overwritten; detection resumes when "Automatisch erkennen" is chosen again.
+  const source = "package main\r\n\r\nfunc main() {\r\n\tprintln(\"genau so\")  \r\n}\r\n";
+  await format.selectOption("text");
+  await clearEditor(page);
+  await pasteIntoEditor(page, source);
+  await expect(hint).toHaveText("");
+  await expect(page.locator("#language-field")).toBeHidden();
+  await page.waitForTimeout(500);
+  await expect(format).toHaveValue("text");
+  await format.selectOption("auto");
+  await expect(hint).toHaveText("Erkannt: Quellcode (Go)");
+  await page.getByRole("button", { name: "Speichern" }).click();
+  await expect(page.locator("#detail-type")).toHaveText("Quellcode");
+  const id = page.url().split("/").pop();
+  expect(await (await request.get(`/raw/${id}`)).body()).toEqual(Buffer.from(source));
+  expect(await api(request, "GET", `/api/entries/${id}`)).toMatchObject({ type: "code", language: "Go" });
+
+  // A manual choice also survives a save.
+  await page.goto("/?neu");
+  await page.getByRole("combobox", { name: "Format", exact: true }).selectOption("text");
+  await pasteIntoEditor(page, "package main\n\nfunc main() {}\n");
+  await page.getByRole("button", { name: "Speichern" }).click();
+  await expect(page.locator("#detail-type")).toHaveText("Reiner Text");
+
+  // Formatted clipboard HTML becomes rich text; plain spans from a code editor do not.
+  await page.goto("/?neu");
+  await pasteHTML(page, "<div><span>package</span> <span>main</span></div>", "package main\n\nimport \"fmt\"\n\nfunc main() {\n\tfmt.Println(1)\n}\n");
+  await expect(page.locator("#format-hint")).toHaveText("Erkannt: Quellcode (Go)");
+  await page.reload();
+  await pasteHTML(page, "<h2>Titel</h2><p><b>fett</b> und <a href=\"https://example.org\">Link</a></p><script>x()</script>", "Titel\nfett und Link");
+  await expect(page.locator("#format-hint")).toHaveText("Erkannt: Text mit Formatierung");
+  await expect(page.locator("#rich-editor")).toBeVisible();
+  await expect(page.locator("#source-panel")).toBeHidden();
+  await expect(page.locator("#rich-editor b")).toHaveText("fett");
+  await page.getByRole("button", { name: "Speichern" }).click();
+  await expect(page.locator("#detail-type")).toHaveText("Text mit Formatierung");
+  const rich = await api(request, "GET", `/api/entries/${page.url().split("/").pop()}`);
+  expect(rich.type).toBe("rich");
+  expect(rich.content).toContain("<b>fett</b>");
+  expect(rich.content).not.toContain("script");
+});
+
+test("group labels are a keyboard-operable radio group and align with the action buttons in the detail view", async ({ page, request }) => {
+  // Other tests leave groups behind; start from none so the row is not wrapped.
+  for (const g of (await api(request, "GET", "/api/groups")).groups) await api(request, "DELETE", `/api/groups/${g.id}`);
+  const names = ["Pill-A", "Pill-B", "Pill-C"];
+  for (const name of names) await api(request, "POST", "/api/groups", { name });
+  const { groups } = await api(request, "GET", "/api/groups");
+  const [a, b] = names.map(n => groups.find(g => g.name === n).id);
+  const entry = await api(request, "POST", "/api/entries", { type: "text", title: "Pill-Eintrag", content: "x", group_id: a });
+  await page.goto(`/entry/${entry.id}`);
+  const pills = page.getByRole("radiogroup", { name: "Gruppe" });
+  await expect(pills.getByRole("radio")).toHaveCount((await api(request, "GET", "/api/groups")).groups.length + 1);
+  await expect(pills.getByRole("radio", { name: "Pill-A" })).toBeChecked();
+
+  // Pills and both buttons share one row, without a label above them.
+  const centre = async locator => { const box = await locator.boundingBox(); return box.y + box.height / 2; };
+  const edit = page.getByRole("button", { name: "Bearbeiten" });
+  const remove = page.getByRole("button", { name: "Eintrag löschen" });
+  const row = await Promise.all([pills.getByText("Pill-A"), pills.getByText("Ohne Gruppe"), edit, remove].map(centre));
+  for (const y of row) expect(Math.abs(y - row[0])).toBeLessThan(2);
+  const editBox = await edit.boundingBox(), removeBox = await remove.boundingBox();
+  expect(editBox.x + editBox.width).toBeLessThanOrEqual(removeBox.x);
+
+  // Arrow keys move the selection and save it at once.
+  await pills.getByRole("radio", { name: "Pill-A" }).focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(pills.getByRole("radio", { name: "Pill-B" })).toBeChecked();
+  await expect(page.locator("#notice")).toContainText("Gruppe „Pill-B“ gespeichert");
+  expect((await api(request, "GET", `/api/entries/${entry.id}`)).group_id).toBe(b);
+  await pills.getByRole("radio", { name: "Ohne Gruppe" }).check();
+  await expect(page.locator("#notice")).toContainText("ohne Gruppe");
+  expect((await api(request, "GET", `/api/entries/${entry.id}`)).group_id).toBe("");
+
+  // Many groups wrap instead of overflowing; on mobile the row moves below the title.
+  for (let i = 1; i <= 12; i++) await api(request, "POST", "/api/groups", { name: `Viele-Gruppen-${i}` });
+  await page.reload();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.setViewportSize({ width: 375, height: 800 });
+  await page.reload();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  const title = await page.locator("#detail-title").boundingBox();
+  expect((await pills.boundingBox()).y).toBeGreaterThan(title.y + title.height);
+  expect((await edit.boundingBox()).x + (await edit.boundingBox()).width).toBeLessThanOrEqual(375);
+});
+
+async function addFile(request, id, name, data) {
+  const file = await api(request, "POST", `/api/entries/${id}/files`, { name, size: data.length });
+  const response = await request.fetch(`/api/entries/${id}/files/${file.id}`, {
+    method: "PUT", headers: { ...json, "Upload-Offset": "0", "Content-Type": "application/octet-stream" }, data,
+  });
+  expect(response.ok()).toBeTruthy();
+  await api(request, "POST", `/api/entries/${id}/files/${file.id}/complete`);
+  return file;
+}
+
+test("edit: every field, byte-exact code, files, group, search index and modified date", async ({ page, request }) => {
+  for (const name of ["Edit-Alt", "Edit-Neu"]) await api(request, "POST", "/api/groups", { name });
+  const { groups } = await api(request, "GET", "/api/groups");
+  const [oldGroup, newGroup] = ["Edit-Alt", "Edit-Neu"].map(n => groups.find(g => g.name === n).id);
+  const source = "\ufeffpackage main\r\n\r\nfunc main() {\r\n\tprintln(\"alt\")  \r\n}\r\n";
+  const expires = new Date(Date.now() + 7 * 864e5).toISOString();
+  const entry = await api(request, "POST", "/api/entries", { type: "code", title: "Edit-Titel", content: source, language: "Go", group_id: oldGroup, expires });
+  await addFile(request, entry.id, "behalten.txt", Buffer.from("bleibt"));
+  await addFile(request, entry.id, "weg.txt", Buffer.from("weg"));
+
+  await page.goto(`/entry/${entry.id}`);
+  await expect(page.locator("#detail-meta")).not.toContainText("Geändert am");
+  await page.getByRole("button", { name: "Bearbeiten" }).click();
+  await expect(page).toHaveURL(/\/entry\/[a-f0-9]+\?bearbeiten$/);
+  await expect(page.getByRole("heading", { name: "Eintrag bearbeiten" })).toBeVisible();
+  await expect(page.getByLabel("Titel (optional)")).toHaveValue("Edit-Titel");
+  await expect(page.getByRole("combobox", { name: "Format", exact: true })).toHaveValue("code");
+  await expect(page.locator("#language")).toHaveValue("Go");
+  await expect(page.locator("#group").getByRole("radio", { name: "Edit-Alt" })).toBeChecked();
+  await expect(page.locator("#expires")).not.toHaveValue("");
+  await expect(page.locator("#edit-files .file-row")).toHaveCount(2);
+  await expect(page.getByRole("button", { name: "Abbrechen" })).toBeVisible();
+
+  await page.getByLabel("Titel (optional)").fill("Edit-Titel neu");
+  await page.locator(".cm-content").click();
+  await page.keyboard.press("ControlOrMeta+End");
+  await page.keyboard.type("// ZZEinzigartig");
+  await page.locator("#group").getByRole("radio", { name: "Edit-Neu" }).check();
+  await page.locator("#edit-files .file-row", { hasText: "weg.txt" }).getByRole("button", { name: "Entfernen" }).click();
+  await expect(page.locator("#edit-files .file-row", { hasText: "weg.txt" })).toContainText("Wird beim Speichern entfernt");
+  await page.locator("#new-file-input").setInputFiles({ name: "neu.txt", mimeType: "text/plain", buffer: Buffer.from("neu") });
+  await page.getByRole("button", { name: "Speichern" }).click();
+  await expect(page.locator("#detail-title")).toHaveText("Edit-Titel neu");
+  await expect(page.locator("#notice")).toContainText("Alle Dateien", { timeout: 15000 });
+  await expect(page.locator("#detail-meta")).toContainText("Geändert am");
+  await expect(page.locator("#detail-files .file-row")).toHaveCount(2);
+  await expect(page.locator("#detail-files")).toContainText("behalten.txt");
+  await expect(page.locator("#detail-files")).toContainText("neu.txt");
+  await expect(page.locator("#detail-files")).not.toContainText("weg.txt");
+  await expect(page.locator("#detail-group").getByRole("radio", { name: "Edit-Neu" })).toBeChecked();
+
+  expect(await (await request.get(`/raw/${entry.id}`)).body()).toEqual(Buffer.from(`${source}// ZZEinzigartig`));
+  const saved = await api(request, "GET", `/api/entries/${entry.id}`);
+  expect(saved).toMatchObject({ id: entry.id, created: entry.created, expires: entry.expires, type: "code", language: "Go", group_id: newGroup, title: "Edit-Titel neu" });
+  expect(saved.modified).toBeTruthy();
+  const hits = async q => (await api(request, "GET", `/api/entries?q=${encodeURIComponent(q)}`)).entries.map(e => e.id);
+  expect(await hits("ZZEinzigartig")).toContain(entry.id);
+  expect(await hits("weg.txt")).not.toContain(entry.id);
+  expect(await hits("Edit-Titel neu")).toContain(entry.id);
+});
+
+test("edit: untouched rich text stays byte-exact, the title is never replaced automatically, cancel returns to the entry", async ({ page, request }) => {
+  const entry = await api(request, "POST", "/api/entries", { type: "rich", title: "Rich-Edit", content: "<p>Hallo <b>Welt</b> &amp; Co</p><ul><li>eins</li></ul>" });
+  const stored = (await api(request, "GET", `/api/entries/${entry.id}`)).content;
+  await page.goto(`/entry/${entry.id}?bearbeiten`);
+  await expect(page.locator("#rich-editor b")).toHaveText("Welt");
+  await page.getByRole("button", { name: "Speichern" }).click();
+  await expect(page.locator("#notice")).toContainText("Änderungen wurden verschlüsselt gespeichert");
+  expect((await api(request, "GET", `/api/entries/${entry.id}`)).content).toBe(stored);
+
+  const text = await api(request, "POST", "/api/entries", { type: "text", title: "Fester Titel", content: "alter Text" });
+  await page.goto(`/entry/${text.id}`);
+  await page.getByRole("button", { name: "Bearbeiten" }).click();
+  await clearEditor(page);
+  await pasteIntoEditor(page, "Ein völlig anderer Text, aus dem sonst ein neuer Titel abgeleitet würde.");
+  await page.waitForTimeout(1500);
+  await expect(page.getByLabel("Titel (optional)")).toHaveValue("Fester Titel");
+  await page.getByRole("button", { name: "Neu erzeugen" }).click();
+  await expect(page.getByLabel("Titel (optional)")).not.toHaveValue("Fester Titel");
+
+  await page.getByLabel("Titel (optional)").fill("Nicht gespeichert");
+  await page.getByRole("button", { name: "Abbrechen" }).click();
+  await expect(page).toHaveURL(`/entry/${text.id}`);
+  await expect(page.locator("#detail-title")).toHaveText("Fester Titel");
+  expect((await api(request, "GET", `/api/entries/${text.id}`)).content).toBe("alter Text");
+  await page.getByRole("button", { name: "+ Neuer Eintrag" }).click();
+  await expect(page.getByRole("heading", { name: "Neuer Eintrag" })).toBeVisible();
+  await expect(page.getByLabel("Titel (optional)")).toHaveValue("");
+  await expect(page.getByRole("button", { name: "Abbrechen" })).toBeHidden();
 });
