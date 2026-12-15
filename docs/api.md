@@ -10,9 +10,19 @@ Errors are JSON `{"error":"German message"}` with an appropriate non-2xx status.
 | --- | --- | --- |
 | GET | `/healthz` | 204 while HTTP is ready |
 | GET | `/api/config` | Maximum file/content sizes, chunk size and version |
-| GET | `/api/entries?q=…&sort=created&order=desc` | Summaries plus actual `disk_usage` in bytes; sort `created`, `expires`, `size`, `type`; `asc`/`desc` |
-| POST | `/api/entries` | Create `{title,type,content,language,expires}`; type `code`, `markdown`, `rich`, `text`, `files`; nullable RFC3339 expiry |
-| GET | `/api/entries/<id>` | Raw entry, sanitized server-rendered `html` and all file/offset metadata |
+| GET | `/api/entries?q=…&sort=created&order=desc&group=…` | Summaries plus actual `disk_usage` in bytes; sort `created`, `expires`, `size`, `type`; `asc`/`desc`. `group` is empty (all), `none` (without group) or a group ID; search and sort apply within it. Also returns `groups` (with live `count`), `ungrouped` and `total` for the tabs |
+| POST | `/api/entries` | Create `{title,type,content,language,group_id,expires}`; type `code`, `markdown`, `rich`, `text`, `files`; optional existing `group_id`; nullable RFC3339 expiry |
+| GET | `/api/entries/<id>` | Raw entry (including `group_id`), sanitized server-rendered `html` and all file/offset metadata |
+| PATCH | `/api/entries/<id>` | Change the group `{"group_id":"…"}` (empty = without group); returns the entry |
+| POST | `/api/entries/move` | Bulk move `{"ids":["…"],"group_id":"…"}`; returns `{"moved":n}`; unknown or expired IDs are skipped |
+| GET | `/api/groups` | `{groups:[{id,name,created,count}],ungrouped,total}` sorted by name |
+| POST | `/api/groups` | Create `{"name":"…"}` (1–60 characters, unique case-insensitively, at most 100 groups) |
+| PATCH | `/api/groups/<id>` | Rename `{"name":"…"}` |
+| DELETE | `/api/groups/<id>` | Delete the group; its entries are kept and move to “Ohne Gruppe”. Returns `{"moved":n}` |
+| GET | `/api/settings/ai` | `{enabled,provider,endpoint,model,api_version,key_set}`; the API key is never returned |
+| PUT | `/api/settings/ai` | Save `{enabled,provider,endpoint,model,api_version,api_key,remove_key}`. An empty `api_key` keeps the stored key only for an unchanged provider and endpoint; otherwise the request is rejected |
+| POST | `/api/settings/ai/test` | Same body as `PUT`, not saved; returns `{ok,message}` |
+| POST | `/api/title` | `{"content":"…"}` → `{"title":"…","source":"ai"|"local"}`. Never fails because of the AI endpoint; falls back to a local heuristic |
 | DELETE | `/api/entries/<id>` | Delete entry and attachments |
 | POST | `/api/entries/delete` | Bulk delete `{"ids":["…"]}` |
 | GET | `/raw/<id>` | Exact saved source, `text/plain; charset=utf-8` |

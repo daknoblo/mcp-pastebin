@@ -49,6 +49,7 @@ type Entry struct {
 	Type     string     `json:"type"`
 	Content  string     `json:"content"`
 	Language string     `json:"language"`
+	GroupID  string     `json:"group_id"`
 	Created  time.Time  `json:"created"`
 	Expires  *time.Time `json:"expires,omitempty"`
 	Files    []File     `json:"files"`
@@ -68,6 +69,7 @@ type Store struct {
 	dir     string
 	lock    *flock.Flock
 	entries map[string]Entry
+	groups  map[string]Group
 	maxFile int64
 }
 
@@ -125,10 +127,15 @@ func Open(dir, passphrase string, maxFile int64) (*Store, error) {
 	}()
 	db.SetMaxOpenConns(1)
 	if _, err := db.Exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000; PRAGMA temp_store=MEMORY;
-		CREATE TABLE IF NOT EXISTS entries (id TEXT PRIMARY KEY, payload BLOB NOT NULL);`); err != nil {
+		CREATE TABLE IF NOT EXISTS entries (id TEXT PRIMARY KEY, payload BLOB NOT NULL);
+		CREATE TABLE IF NOT EXISTS groups (id TEXT PRIMARY KEY, payload BLOB NOT NULL);
+		CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, payload BLOB NOT NULL);`); err != nil {
 		return nil, err
 	}
-	s := &Store{db: db, vault: v, dir: dir, lock: lock, entries: map[string]Entry{}, maxFile: maxFile}
+	s := &Store{db: db, vault: v, dir: dir, lock: lock, entries: map[string]Entry{}, groups: map[string]Group{}, maxFile: maxFile}
+	if err := s.loadGroups(); err != nil {
+		return nil, err
+	}
 	rows, err := db.Query(`SELECT id, payload FROM entries`)
 	if err != nil {
 		return nil, err
@@ -165,6 +172,11 @@ func Open(dir, passphrase string, maxFile int64) (*Store, error) {
 			}
 		}
 		p.Entry.Deleted = p.Tombstone
+		// Entries written before groups existed, or whose group was removed
+		// while the process stopped, belong to "Ohne Gruppe".
+		if _, ok := s.groups[p.GroupID]; !ok {
+			p.GroupID = ""
+		}
 		s.entries[id] = p.Entry
 	}
 	err = rows.Err()
@@ -220,7 +232,11 @@ func alive(e Entry, now time.Time) bool {
 	return !e.Deleted && (e.Expires == nil || e.Expires.After(now))
 }
 
-func (s *Store) persist(e Entry) error {
+type execer interface {
+	Exec(query string, args ...any) (sql.Result, error)
+}
+
+func (s *Store) write(db execer, e Entry) error {
 	b, err := json.Marshal(persistedEntry{Entry: e, Tombstone: e.Deleted})
 	if err != nil {
 		return err
@@ -229,7 +245,12 @@ func (s *Store) persist(e Entry) error {
 	if err != nil {
 		return err
 	}
-	if _, err := s.db.Exec(`INSERT INTO entries(id,payload) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload`, e.ID, payload); err != nil {
+	_, err = db.Exec(`INSERT INTO entries(id,payload) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload`, e.ID, payload)
+	return err
+}
+
+func (s *Store) persist(e Entry) error {
+	if err := s.write(s.db, e); err != nil {
 		return err
 	}
 	s.entries[e.ID] = e
@@ -256,6 +277,9 @@ func (s *Store) Create(e Entry, now time.Time) (Entry, error) {
 	e.ID, e.Created, e.Files, e.Deleted = id, now.UTC(), []File{}, false
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if _, ok := s.groups[e.GroupID]; !ok && e.GroupID != "" {
+		return Entry{}, fmt.Errorf("%w: Gruppe existiert nicht", ErrInvalid)
+	}
 	if err := s.persist(e); err != nil {
 		return Entry{}, err
 	}
@@ -273,12 +297,18 @@ func (s *Store) Get(id string, now time.Time) (Entry, error) {
 }
 
 func (s *Store) List(query, by string, desc bool, now time.Time) []Entry {
+	return s.ListGroup(GroupAll, query, by, desc, now)
+}
+
+// ListGroup filters by group (GroupAll, GroupNone or a group ID) before the
+// search and sort are applied, so both act within the selected tab.
+func (s *Store) ListGroup(group, query, by string, desc bool, now time.Time) []Entry {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	query = strings.ToLower(query)
 	list := []Entry{}
 	for _, e := range s.entries {
-		if !alive(e, now) {
+		if !alive(e, now) || !inGroup(e, group) {
 			continue
 		}
 		content := e.Content

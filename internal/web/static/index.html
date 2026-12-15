@@ -17,6 +17,7 @@
     <span class="private-badge"><span aria-hidden="true">●</span> Privat &amp; verschlüsselt</span>
     <nav aria-label="Hauptnavigation">
       <a href="/" id="nav-list">Alle Einträge</a>
+      <a href="/einstellungen" id="nav-settings" class="icon-link" aria-label="Einstellungen" title="Einstellungen"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h0a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h0a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v0a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></a>
       <button id="nav-new" class="primary" type="button">+ Neuer Eintrag</button>
     </nav>
   </header>
@@ -33,7 +34,8 @@
         <label>Sortieren nach<select id="sort"><option value="created">Erstelldatum</option><option value="expires">Ablaufdatum</option><option value="size">Größe</option><option value="type">Typ</option></select></label>
         <label>Reihenfolge<select id="order"><option value="desc">Absteigend</option><option value="asc">Aufsteigend</option></select></label>
       </div>
-      <div class="list-meta"><label><input id="select-all" type="checkbox"> Alle auswählen</label><span id="entry-count" class="muted">Wird geladen …</span><button id="delete-selected" type="button" class="danger secondary" disabled>Auswahl löschen</button></div>
+      <nav id="group-tabs" class="tabs" aria-label="Gruppen" hidden></nav>
+      <div class="list-meta"><label><input id="select-all" type="checkbox"> Alle auswählen</label><span id="entry-count" class="muted">Wird geladen …</span><div class="list-actions"><select id="move-group" aria-label="In Gruppe verschieben" disabled></select><button id="delete-selected" type="button" class="danger secondary" disabled>Auswahl löschen</button></div></div>
       <div id="entries" class="entries" aria-live="polite"></div>
       <div id="empty" class="empty card" hidden><div class="empty-icon" aria-hidden="true">↗</div><h2>Platz für deine nächste Idee.</h2><p>Noch keine passenden Einträge. Lege Text, Code oder Dateien ab.</p><button id="empty-new" type="button" class="primary">Ersten Eintrag erstellen</button></div>
     </section>
@@ -41,9 +43,18 @@
     <section id="new-view" hidden>
       <div class="page-heading"><div><p class="eyebrow">ETWAS ABLEGEN</p><h1>Neuer Eintrag</h1><p class="muted">Ohne Ablaufdatum bleibt dein Eintrag dauerhaft erhalten.</p></div></div>
       <form id="create-form" class="card composer">
-        <div class="form-row"><label class="grow">Titel <span class="muted">(optional)</span><input id="title" maxlength="256" placeholder="Worum geht es?"></label><label>Format<select id="type"><option value="code">Quellcode</option><option value="markdown">Markdown</option><option value="rich">Text mit Formatierung</option><option value="text">Reiner Text</option><option value="files">Dateien</option></select></label></div>
+        <div class="title-row">
+          <label for="title">Titel <span class="muted">(optional)</span></label>
+          <div class="title-input"><input id="title" maxlength="256" placeholder="Worum geht es?"><button id="title-regenerate" class="secondary" type="button" title="Titel aus dem Inhalt neu erzeugen">Neu erzeugen</button></div>
+          <button id="import-source" class="secondary" type="button">Textdatei einlesen</button><input id="source-file" type="file" hidden>
+          <span id="title-status" class="field-help" role="status" aria-live="polite"></span>
+        </div>
+        <div class="form-row option-row">
+          <div id="language-field"><label>Sprache<select id="language"><option value="auto">Automatisch erkennen</option></select></label><span id="language-hint" class="field-help"></span></div>
+          <label>Format<select id="type"><option value="code">Quellcode</option><option value="markdown">Markdown</option><option value="rich">Text mit Formatierung</option><option value="text">Reiner Text</option><option value="files">Dateien</option></select></label>
+          <label>Gruppe<select id="group"></select></label>
+        </div>
         <div id="source-panel">
-          <div class="editor-toolbar"><label id="language-label">Sprache<select id="language"><option value="auto">Automatisch erkennen</option></select></label><span id="language-hint" class="muted"></span><button id="import-source" class="secondary" type="button">Textdatei einlesen</button><input id="source-file" type="file" hidden></div>
           <div id="editor" aria-label="Quelltext eingeben"></div>
           <p class="field-help">Tabs, Einrückung, Zeilenenden und Leerzeichen bleiben erhalten. Keine automatische Formatierung.</p>
         </div>
@@ -68,13 +79,38 @@
 
     <section id="detail-view" hidden>
       <a class="back-link" href="/">← Alle Einträge</a>
-      <div class="page-heading"><div><p id="detail-type" class="eyebrow"></p><h1 id="detail-title"></h1><p id="detail-meta" class="muted"></p></div><button id="delete-entry" class="danger secondary" type="button">Eintrag löschen</button></div>
+      <div class="page-heading"><div><p id="detail-type" class="eyebrow"></p><h1 id="detail-title"></h1><p id="detail-meta" class="muted"></p></div><div class="heading-actions"><label class="inline-select">Gruppe<select id="detail-group"></select></label><button id="delete-entry" class="danger secondary" type="button">Eintrag löschen</button></div></div>
       <div id="detail-content" class="card content-card">
         <div id="copy-toolbar" class="editor-toolbar"><button id="copy-source" class="primary" type="button">Quelltext kopieren</button><button id="copy-formatted" type="button" class="secondary">Darstellung kopieren</button><button id="copy-plain" type="button" class="secondary">Nur Text kopieren</button><a id="raw-link" class="button secondary">Rohtext</a><a id="download-link" class="button secondary" download>Herunterladen</a></div>
         <div id="rendered" class="rendered"></div>
         <details id="source-details"><summary>Quelltext anzeigen</summary><pre id="source-preview"></pre></details>
       </div>
       <div class="card attachments detail-attachments"><h2>Dateien</h2><div id="detail-files" class="file-list"></div><label class="dropzone" id="detail-dropzone"><strong>Dateien hinzufügen oder Upload fortsetzen</strong><span>Für angefangene Uploads dieselben Originaldateien erneut auswählen.</span><span class="muted file-limit"></span><input id="detail-file-input" type="file" multiple></label></div>
+    </section>
+
+    <section id="settings-view" hidden>
+      <div class="page-heading"><div><p class="eyebrow">VERWALTEN</p><h1>Einstellungen</h1><p class="muted">Gruppen für die Übersicht und KI-Titelvorschläge.</p></div></div>
+      <div id="groups-card" class="card settings-card">
+        <h2 id="gruppen">Gruppen</h2>
+        <p class="muted">Einträge lassen sich Gruppen zuordnen, die als Tabs in der Übersicht erscheinen. Beim Löschen einer Gruppe bleiben alle Einträge erhalten und landen in „Ohne Gruppe“.</p>
+        <form id="group-form" class="inline-form"><label class="grow">Neue Gruppe<input id="group-name" maxlength="60" placeholder="z. B. Arbeit" autocomplete="off"></label><button class="primary" type="submit">Gruppe anlegen</button></form>
+        <div id="group-list" class="group-list"></div>
+      </div>
+      <form id="ai-form" class="card settings-card">
+        <h2>KI-Titelvorschläge</h2>
+        <p class="muted">Beim Einfügen oder Einlesen von Text schlägt Transfer einen Kurztitel vor. Ohne KI wird der Titel lokal aus der ersten sinnvollen Zeile abgeleitet.</p>
+        <p class="privacy-note"><strong>Datenschutz:</strong> Ist ein Endpunkt aktiv, werden die ersten ca. 4.000 Zeichen des Inhalts zur Titelerzeugung vom Server an diesen Endpunkt gesendet. Der Browser spricht nie direkt mit dem Endpunkt. Inhalte werden nicht protokolliert.</p>
+        <label class="check"><input id="ai-enabled" type="checkbox"> KI-Titelvorschläge aktivieren</label>
+        <div class="settings-grid">
+          <label>Provider<select id="ai-provider"><option value="openai">OpenAI-kompatibel</option><option value="azure">Azure OpenAI</option><option value="foundry">Azure AI Foundry</option></select></label>
+          <div class="wide"><label for="ai-endpoint">Endpunkt-URL</label><input id="ai-endpoint" type="url" maxlength="2048" autocomplete="off" spellcheck="false" aria-describedby="ai-endpoint-help"><span id="ai-endpoint-help" class="field-help"></span></div>
+          <label>Modell / Deployment<input id="ai-model" maxlength="200" autocomplete="off" spellcheck="false"></label>
+          <label id="ai-version-label">API-Version<input id="ai-version" maxlength="40" autocomplete="off" spellcheck="false"></label>
+          <div class="wide"><label for="ai-key">API-Key</label><input id="ai-key" type="password" maxlength="4096" autocomplete="new-password" spellcheck="false" aria-describedby="ai-key-help"><span id="ai-key-help" class="field-help"></span></div>
+        </div>
+        <div class="form-actions"><button id="ai-save" class="primary" type="submit">Speichern</button><button id="ai-test" class="secondary" type="button">Verbindung testen</button><button id="ai-remove-key" class="secondary danger" type="button" hidden>API-Key entfernen</button></div>
+        <p id="ai-result" class="field-help" role="status" aria-live="polite"></p>
+      </form>
     </section>
 
     <section id="upload-panel" class="card upload-panel" aria-live="polite" hidden><div><strong id="upload-title">Datei wird hochgeladen …</strong><button id="pause-upload" class="secondary" type="button">Pausieren</button></div><progress id="upload-progress" max="100" value="0">0 %</progress><p id="upload-status" class="muted"></p></section>

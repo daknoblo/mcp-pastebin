@@ -1,12 +1,17 @@
 import DOMPurify from "dompurify";
 import { availableLanguages, createEditor } from "./editor.js";
+import { MIN_TYPED_LENGTH, significantlyChanged, snippet } from "./title-model.js";
 
 const $ = id => document.getElementById(id);
 const typeNames = { code: "Quellcode", markdown: "Markdown", rich: "Text mit Formatierung", text: "Reiner Text", files: "Dateien" };
 const typeIcons = { code: "</>", markdown: "M↓", rich: "Aa", text: "Tx", files: "↗" };
 const selected = new Set();
 let config, currentEntry = null, queued = [], uploading = false, activeXHR = null, paused = false, listGeneration = 0;
-const editor = createEditor($("editor"), $("language-hint"));
+let groups = [], titleOwner = "none", titleTimer = 0, titleGeneration = 0, titleAbort = null, lastTitleContent = "";
+const editor = createEditor($("editor"), $("language-hint"), {
+  onChange: () => scheduleTitle("typing"),
+  onPaste: () => scheduleTitle("paste"),
+});
 
 function notice(text, error = false) {
   $("notice").textContent = text;
@@ -49,38 +54,89 @@ async function api(path, options = {}) {
   return response.status === 204 ? null : response.json();
 }
 function show(view) {
-  for (const name of ["list", "new", "detail"]) $(`${name}-view`).hidden = name !== view;
+  for (const name of ["list", "new", "detail", "settings"]) $(`${name}-view`).hidden = name !== view;
+  if (view === "settings") $("nav-settings").setAttribute("aria-current", "page");
+  else $("nav-settings").removeAttribute("aria-current");
+}
+// The active tab lives in the URL: "?gruppe=<id>" or "?gruppe=ohne".
+function currentGroup() {
+  return new URLSearchParams(location.search).get("gruppe") || "";
+}
+function groupURL(group, creating = false) {
+  const parts = creating ? ["neu"] : [];
+  if (group) parts.push(`gruppe=${encodeURIComponent(group)}`);
+  return parts.length ? `/?${parts.join("&")}` : "/";
 }
 function newEntry() {
   if (uploading) throw new Error("Bitte den laufenden Upload zuerst pausieren.");
-  history.pushState({}, "", "/?neu");
+  const group = currentGroup();
+  history.pushState({}, "", groupURL(group === "ohne" ? "" : group, true));
   notice("");
+  return openNew();
+}
+async function openNew() {
   show("new");
+  await refreshGroups();
+  fillGroupSelect($("group"), currentGroup(), "Ohne Gruppe");
   $("title").focus();
 }
 async function route() {
+  const params = new URLSearchParams(location.search);
   if (location.pathname.startsWith("/entry/")) {
     await loadEntry(location.pathname.split("/")[2]);
-  } else if (location.search === "?neu") {
-    show("new");
+  } else if (location.pathname === "/einstellungen") {
+    await loadSettings();
+  } else if (params.has("neu")) {
+    await openNew();
   } else {
     show("list");
     await loadList();
   }
 }
 
+async function refreshGroups() {
+  const data = await api("/api/groups");
+  groups = data.groups;
+  return data;
+}
+// Fills a group <select>; a stored group that no longer exists falls back to "Ohne Gruppe".
+function fillGroupSelect(select, selectedID, noneLabel, extra = []) {
+  select.replaceChildren(...extra);
+  const none = element("option", "", noneLabel);
+  none.value = "";
+  select.append(none);
+  for (const group of groups) {
+    const option = element("option", "", group.name);
+    option.value = group.id;
+    select.append(option);
+  }
+  select.value = groups.some(g => g.id === selectedID) ? selectedID : "";
+}
+
 function updateSelected() {
   $("delete-selected").disabled = selected.size === 0;
   $("delete-selected").textContent = selected.size ? `${selected.size} ausgewählte löschen` : "Auswahl löschen";
+  fillGroupSelect($("move-group"), "", "Ohne Gruppe", [Object.assign(element("option", "", "In Gruppe verschieben …"), { value: "-" })]);
+  $("move-group").value = "-";
+  $("move-group").disabled = selected.size === 0 || groups.length === 0;
   const inputs = [...$("entries").querySelectorAll('input[type="checkbox"]')];
   $("select-all").checked = inputs.length > 0 && inputs.every(i => i.checked);
   $("select-all").indeterminate = inputs.some(i => i.checked) && !inputs.every(i => i.checked);
 }
 async function loadList() {
   const generation = ++listGeneration;
-  const query = new URLSearchParams({ q: $("search").value, sort: $("sort").value, order: $("order").value });
+  const group = currentGroup();
+  const query = new URLSearchParams({ q: $("search").value, sort: $("sort").value, order: $("order").value, group: group === "ohne" ? "none" : group });
   const data = await api(`/api/entries?${query}`);
   if (generation !== listGeneration) return;
+  groups = data.groups;
+  const known = group === "" || (group === "ohne" ? groups.length > 0 : groups.some(g => g.id === group));
+  if (!known) {
+    // Deleted group or stale link: fall back to "Alle".
+    history.replaceState({}, "", "/");
+    return loadList();
+  }
+  renderTabs(data, group);
   selected.clear();
   $("entries").replaceChildren();
   $("disk-usage").textContent = bytes(data.disk_usage);
@@ -96,7 +152,8 @@ async function loadList() {
     const link = element("a", "entry-title", entry.title || entry.files[0]?.name || "Ohne Titel");
     link.href = `/entry/${entry.id}`;
     const pending = entry.files.filter(f => !f.complete).length;
-    info.append(link, element("div", "entry-meta", `${typeNames[entry.type]} · ${date(entry.created)} · ${entry.expires ? `Läuft ab: ${date(entry.expires)}` : "Kein Ablaufdatum"}${pending ? ` · ${pending} Upload(s) unvollständig` : ""}`));
+    const groupName = !group && entry.group_id ? groups.find(g => g.id === entry.group_id)?.name : "";
+    info.append(link, element("div", "entry-meta", `${typeNames[entry.type]}${groupName ? ` · Gruppe: ${groupName}` : ""} · ${date(entry.created)} · ${entry.expires ? `Läuft ab: ${date(entry.expires)}` : "Kein Ablaufdatum"}${pending ? ` · ${pending} Upload(s) unvollständig` : ""}`));
     const remove = element("button", "delete secondary danger", "Löschen");
     remove.type = "button";
     remove.addEventListener("click", task(async () => {
@@ -110,12 +167,38 @@ async function loadList() {
   updateSelected();
 }
 
+function renderTabs(data, active) {
+  const tabs = $("group-tabs");
+  tabs.hidden = data.groups.length === 0;
+  tabs.replaceChildren();
+  if (tabs.hidden) return;
+  const defs = [{ key: "", label: "Alle", count: data.total }, ...data.groups.map(g => ({ key: g.id, label: g.name, count: g.count }))];
+  if (data.ungrouped > 0 || active === "ohne") defs.push({ key: "ohne", label: "Ohne Gruppe", count: data.ungrouped });
+  for (const def of defs) {
+    const tab = element("a", "tab", def.label);
+    tab.href = groupURL(def.key);
+    tab.append(element("span", "tab-count", String(def.count)));
+    if (def.key === active) tab.setAttribute("aria-current", "true");
+    tab.addEventListener("click", event => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.button) return;
+      event.preventDefault();
+      if (def.key === currentGroup()) return;
+      history.pushState({}, "", groupURL(def.key));
+      loadList().catch(handleError);
+    });
+    tabs.append(tab);
+  }
+  const manage = element("a", "tab tab-manage", "+ Gruppen verwalten");
+  manage.href = "/einstellungen#gruppen";
+  tabs.append(manage);
+}
+
 function setFormat() {
   const type = $("type").value;
   $("source-panel").hidden = type === "rich" || type === "files";
   $("rich-panel").hidden = type !== "rich";
-  $("language-label").hidden = type !== "code";
-  $("language-hint").hidden = type !== "code";
+  $("language-field").hidden = type !== "code";
+  $("import-source").hidden = type === "rich" || type === "files";
   return editor.setLanguage(type === "markdown" ? "Markdown" : type === "code" ? $("language").value : "");
 }
 function validateFiles(files) {
@@ -163,14 +246,16 @@ async function saveEntry(event) {
     const kind = $("type").value;
     const content = kind === "rich" ? $("rich-editor").innerHTML : kind === "files" ? "" : editor.getText();
     if (new TextEncoder().encode(content).length > config.max_content) throw new Error("Textinhalt darf maximal 10 MiB groß sein.");
+    abortTitle();
     const entry = await api("/api/entries", {
       method: "POST",
-      body: { title: $("title").value, type: kind, content, language: kind === "code" ? $("language").value : "", expires: $("expires").value ? new Date($("expires").value).toISOString() : null },
+      body: { title: $("title").value, type: kind, content, language: kind === "code" ? $("language").value : "", group_id: $("group").value, expires: $("expires").value ? new Date($("expires").value).toISOString() : null },
     });
     history.pushState({}, "", `/entry/${entry.id}`);
     const files = queued;
     queued = [];
     $("create-form").reset();
+    resetTitle();
     $("rich-editor").replaceChildren();
     await editor.setText("");
     await setFormat();
@@ -184,9 +269,10 @@ async function saveEntry(event) {
 }
 
 async function loadEntry(id) {
-  const entry = await api(`/api/entries/${encodeURIComponent(id)}`);
+  const [entry] = await Promise.all([api(`/api/entries/${encodeURIComponent(id)}`), refreshGroups()]);
   currentEntry = entry;
   show("detail");
+  fillGroupSelect($("detail-group"), entry.group_id, "Ohne Gruppe");
   $("detail-title").textContent = entry.title || "Ohne Titel";
   $("detail-type").textContent = typeNames[entry.type];
   $("detail-meta").textContent = `Erstellt am ${date(entry.created)} · ${entry.expires ? `Läuft ab: ${date(entry.expires)}` : "Wird nie automatisch gelöscht"}`;
@@ -315,6 +401,146 @@ async function copyFormatted() {
   notice("Formatierter Inhalt und Klartext wurden kopiert.");
 }
 
+function titleContent() {
+  const kind = $("type").value;
+  if (kind === "files") return "";
+  return kind === "rich" ? $("rich-editor").innerText : editor.getText();
+}
+function setTitleStatus(text) {
+  $("title-status").textContent = text;
+}
+function abortTitle() {
+  clearTimeout(titleTimer);
+  titleGeneration++;
+  titleAbort?.abort();
+  titleAbort = null;
+  setTitleStatus("");
+}
+function resetTitle() {
+  abortTitle();
+  titleOwner = "none";
+  lastTitleContent = "";
+}
+// mode: "paste" (immediately), "typing" (debounced, only after a substantial
+// change) or "manual" (the regenerate button). A title typed by the user is
+// only ever replaced by "manual".
+function scheduleTitle(mode) {
+  clearTimeout(titleTimer);
+  if (titleOwner === "user") return;
+  titleTimer = setTimeout(() => requestTitle(mode).catch(() => setTitleStatus("")), mode === "typing" ? 1500 : 0);
+}
+async function requestTitle(mode) {
+  const content = titleContent();
+  if (mode === "manual" && !content.trim()) {
+    setTitleStatus("Kein Inhalt für einen Titel vorhanden.");
+    return;
+  }
+  if (mode !== "manual") {
+    if (titleOwner === "user" || !content.trim()) return;
+    if (mode === "typing" && (content.trim().length < MIN_TYPED_LENGTH || (titleOwner === "generated" && !significantlyChanged(lastTitleContent, content)))) return;
+  }
+  titleAbort?.abort();
+  const controller = titleAbort = new AbortController();
+  const generation = ++titleGeneration;
+  const timeout = setTimeout(() => controller.abort(), 15000);
+  setTitleStatus("Titel wird erzeugt …");
+  $("title-regenerate").disabled = true;
+  try {
+    const result = await api("/api/title", { method: "POST", body: { content: snippet(content) }, signal: controller.signal });
+    if (generation !== titleGeneration) return;
+    if (result.title && (mode === "manual" || titleOwner !== "user")) {
+      $("title").value = result.title;
+      titleOwner = "generated";
+      lastTitleContent = content;
+      setTitleStatus(result.source === "ai" ? "Titel per KI vorgeschlagen – du kannst ihn ändern." : "Titel aus dem Inhalt abgeleitet – du kannst ihn ändern.");
+    } else setTitleStatus("");
+  } catch {
+    // An unavailable endpoint must never block writing or saving.
+    if (generation === titleGeneration) setTitleStatus("");
+  } finally {
+    clearTimeout(timeout);
+    if (generation === titleGeneration) $("title-regenerate").disabled = false;
+  }
+}
+
+async function moveEntries(ids, group) {
+  const result = await api("/api/entries/move", { method: "POST", body: { ids, group_id: group } });
+  notice(`${result.moved} ${result.moved === 1 ? "Eintrag" : "Einträge"} verschoben.`);
+}
+
+const providerHints = {
+  openai: { endpoint: "https://api.openai.com/v1", help: "Basis-URL einer OpenAI-kompatiblen API (…/v1); Transfer ergänzt /chat/completions.", model: "z. B. gpt-4o-mini" },
+  azure: { endpoint: "https://NAME.openai.azure.com", help: "Ressourcen-URL deiner Azure-OpenAI-Ressource.", model: "Name des Deployments" },
+  foundry: { endpoint: "https://NAME.services.ai.azure.com/openai/v1", help: "Foundry-Ressource, z. B. …/openai/v1.", model: "Name des Deployments" },
+};
+function applyProvider() {
+  const hint = providerHints[$("ai-provider").value];
+  $("ai-endpoint").placeholder = hint.endpoint;
+  $("ai-endpoint-help").textContent = hint.help;
+  $("ai-model").placeholder = hint.model;
+  $("ai-version-label").hidden = $("ai-provider").value !== "azure";
+}
+function renderAI(ai) {
+  $("ai-enabled").checked = ai.enabled;
+  $("ai-provider").value = ai.provider;
+  $("ai-endpoint").value = ai.endpoint;
+  $("ai-model").value = ai.model;
+  $("ai-version").value = ai.api_version;
+  $("ai-key").value = "";
+  $("ai-key").placeholder = ai.key_set ? "••••••••" : "";
+  $("ai-key-help").textContent = ai.key_set ? "Ein API-Key ist gespeichert (verschlüsselt). Leer lassen, um ihn zu behalten, oder einen neuen Key eingeben." : "Kein API-Key gespeichert. Der Key wird verschlüsselt abgelegt und nie wieder angezeigt.";
+  $("ai-remove-key").hidden = !ai.key_set;
+  applyProvider();
+}
+function aiBody(extra = {}) {
+  return {
+    enabled: $("ai-enabled").checked, provider: $("ai-provider").value, endpoint: $("ai-endpoint").value,
+    model: $("ai-model").value, api_version: $("ai-version").value, api_key: $("ai-key").value, ...extra,
+  };
+}
+function renderGroupList(data) {
+  const list = $("group-list");
+  list.replaceChildren();
+  if (!data.groups.length) list.append(element("p", "muted", "Noch keine Gruppen."));
+  for (const group of data.groups) {
+    const row = element("form", "group-row");
+    const name = document.createElement("input");
+    name.value = group.name;
+    name.maxLength = 60;
+    name.setAttribute("aria-label", `Name der Gruppe ${group.name}`);
+    const rename = element("button", "secondary", "Umbenennen");
+    rename.type = "submit";
+    const remove = element("button", "secondary danger", "Löschen");
+    remove.type = "button";
+    row.append(name, element("span", "muted", `${group.count} ${group.count === 1 ? "Eintrag" : "Einträge"}`), rename, remove);
+    row.addEventListener("submit", task(async event => {
+      event.preventDefault();
+      if (name.value.trim() === group.name) return;
+      await api(`/api/groups/${group.id}`, { method: "PATCH", body: { name: name.value } });
+      notice("Gruppe wurde umbenannt.");
+      await loadSettings();
+    }));
+    remove.addEventListener("click", task(async () => {
+      const text = group.count
+        ? `Gruppe „${group.name}“ löschen? Die ${group.count} ${group.count === 1 ? "Eintrag bleibt" : "Einträge bleiben"} erhalten und landen in „Ohne Gruppe“.`
+        : `Leere Gruppe „${group.name}“ löschen?`;
+      if (!confirm(text)) return;
+      const result = await api(`/api/groups/${group.id}`, { method: "DELETE" });
+      notice(`Gruppe „${group.name}“ wurde gelöscht. ${result.moved} ${result.moved === 1 ? "Eintrag wurde" : "Einträge wurden"} nach „Ohne Gruppe“ verschoben.`);
+      await loadSettings();
+    }));
+    list.append(row);
+  }
+}
+async function loadSettings() {
+  show("settings");
+  const [data, ai] = await Promise.all([refreshGroups(), api("/api/settings/ai")]);
+  renderGroupList(data);
+  renderAI(ai);
+  $("ai-result").textContent = "";
+  if (location.hash === "#gruppen") $("gruppen").scrollIntoView();
+}
+
 async function start() {
   config = await api("/api/config");
   document.querySelectorAll(".file-limit").forEach(n => { n.textContent = `Bis ${bytes(config.max_file_size)} pro Datei · verschlüsselte 50-MiB-Chunks`; });
@@ -329,6 +555,8 @@ async function start() {
   $("type").addEventListener("change", task(setFormat));
   $("language").addEventListener("change", task(() => editor.setLanguage($("language").value)));
   editor.view.contentDOM.addEventListener("blur", task(() => $("type").value === "code" ? editor.setLanguage($("language").value) : null));
+  $("title").addEventListener("input", () => { abortTitle(); titleOwner = "user"; });
+  $("title-regenerate").addEventListener("click", () => { clearTimeout(titleTimer); requestTitle("manual").catch(() => setTitleStatus("")); });
   $("import-source").addEventListener("click", () => $("source-file").click());
   $("source-file").addEventListener("change", task(async () => {
     const file = $("source-file").files[0];
@@ -338,6 +566,7 @@ async function start() {
     const source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await file.arrayBuffer());
     await editor.setText(source, file.name);
     notice("Textdatei wurde ohne Änderungen eingelesen.");
+    scheduleTitle("paste");
   }));
   $("rich-toolbar").addEventListener("mousedown", event => {
     const button = event.target.closest("button[data-command]");
@@ -353,7 +582,9 @@ async function start() {
       const safe = DOMPurify.sanitize(html, { FORBID_TAGS: ["style", "img", "video", "audio", "iframe", "object", "form", "input", "svg", "math"], FORBID_ATTR: ["style", "class", "id"] });
       document.execCommand("insertHTML", false, safe);
     } else document.execCommand("insertText", false, event.clipboardData.getData("text/plain"));
+    scheduleTitle("paste");
   });
+  $("rich-editor").addEventListener("input", () => scheduleTitle("typing"));
   $("rich-editor").addEventListener("drop", event => event.preventDefault());
   bindDropzone("new-dropzone", "new-file-input", queueFiles);
   bindDropzone("detail-dropzone", "detail-file-input", uploadFiles);
@@ -366,6 +597,45 @@ async function start() {
     $("entries").querySelectorAll('input[type="checkbox"]').forEach(input => { input.checked = checked; input.dispatchEvent(new Event("change")); });
     updateSelected();
   });
+  $("move-group").addEventListener("change", task(async () => {
+    const target = $("move-group").value;
+    if (target === "-" || !selected.size) return;
+    await moveEntries([...selected], target);
+    await loadList();
+  }));
+  $("detail-group").addEventListener("change", task(async () => {
+    const updated = await api(`/api/entries/${currentEntry.id}`, { method: "PATCH", body: { group_id: $("detail-group").value } });
+    currentEntry.group_id = updated.group_id;
+    notice("Gruppe wurde geändert.");
+  }));
+  $("group-form").addEventListener("submit", task(async event => {
+    event.preventDefault();
+    await api("/api/groups", { method: "POST", body: { name: $("group-name").value } });
+    $("group-name").value = "";
+    notice("Gruppe wurde angelegt.");
+    await loadSettings();
+  }));
+  $("ai-provider").addEventListener("change", applyProvider);
+  $("ai-form").addEventListener("submit", task(async event => {
+    event.preventDefault();
+    renderAI(await api("/api/settings/ai", { method: "PUT", body: aiBody() }));
+    notice("KI-Einstellungen wurden verschlüsselt gespeichert.");
+  }));
+  $("ai-test").addEventListener("click", task(async () => {
+    $("ai-result").textContent = "Verbindung wird geprüft …";
+    try {
+      const result = await api("/api/settings/ai/test", { method: "POST", body: aiBody() });
+      $("ai-result").textContent = result.message;
+    } catch (error) {
+      $("ai-result").textContent = "";
+      throw error;
+    }
+  }));
+  $("ai-remove-key").addEventListener("click", task(async () => {
+    if (!confirm("Gespeicherten API-Key unwiderruflich entfernen?")) return;
+    renderAI(await api("/api/settings/ai", { method: "PUT", body: aiBody({ api_key: "", remove_key: true }) }));
+    notice("API-Key wurde entfernt.");
+  }));
   $("delete-selected").addEventListener("click", task(async () => {
     if (!confirm(`${selected.size} Einträge einschließlich Dateien unwiderruflich löschen?`)) return;
     await api("/api/entries/delete", { method: "POST", body: { ids: [...selected] } });
