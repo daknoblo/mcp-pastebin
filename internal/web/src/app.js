@@ -532,11 +532,28 @@ function renderGroupList(data) {
     list.append(row);
   }
 }
+const MIB = 1024 * 1024;
+const mibText = bytes => (bytes / MIB).toLocaleString("de-DE", { maximumFractionDigits: 2 });
+let agentSettings = null;
+function renderAgent(agent) {
+  agentSettings = agent;
+  $("agent-max").value = String(agent.max_upload / MIB);
+  $("agent-max").max = String(agent.limit / MIB);
+  $("agent-max-help").textContent = `Standard ${mibText(agent.default_max_upload)} MiB, Obergrenze ${mibText(agent.limit)} MiB (TRANSFER_MAX_FILE_SIZE). Uploads laufen in ${mibText(agent.chunk_size)}-MiB-Chunks.`;
+  $("agent-status").textContent = agent.mcp_enabled
+    ? `MCP ist aktiv.${agent.public_url_set ? "" : " Es fehlt TRANSFER_PUBLIC_URL; ohne sie kann prepare_upload keinen Befehl liefern."}`
+    : "MCP ist ausgeschaltet (TRANSFER_MCP_TOKEN nicht gesetzt). Das Limit wird trotzdem gespeichert.";
+}
+async function saveAgentLimit(bytes) {
+  renderAgent(await api("/api/settings/agent", { method: "PUT", body: { max_upload: bytes } }));
+  notice(`Limit für Agenten-Uploads: ${mibText(agentSettings.max_upload)} MiB.`);
+}
 async function loadSettings() {
   show("settings");
-  const [data, ai] = await Promise.all([refreshGroups(), api("/api/settings/ai")]);
+  const [data, ai, agent] = await Promise.all([refreshGroups(), api("/api/settings/ai"), api("/api/settings/agent")]);
   renderGroupList(data);
   renderAI(ai);
+  renderAgent(agent);
   $("ai-result").textContent = "";
   if (location.hash === "#gruppen") $("gruppen").scrollIntoView();
 }
@@ -615,6 +632,13 @@ async function start() {
     notice("Gruppe wurde angelegt.");
     await loadSettings();
   }));
+  $("agent-form").addEventListener("submit", task(async event => {
+    event.preventDefault();
+    const mib = Number($("agent-max").value);
+    if (!Number.isFinite(mib) || mib <= 0) throw new Error("Bitte eine Größe in MiB größer als 0 angeben.");
+    await saveAgentLimit(Math.min(Math.floor(mib * MIB), agentSettings.limit));
+  }));
+  $("agent-reset").addEventListener("click", task(() => saveAgentLimit(agentSettings.default_max_upload)));
   $("ai-provider").addEventListener("change", applyProvider);
   $("ai-form").addEventListener("submit", task(async event => {
     event.preventDefault();

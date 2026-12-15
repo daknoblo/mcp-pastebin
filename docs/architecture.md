@@ -32,6 +32,22 @@ without `group_id` simply belong to “Ohne Gruppe”, and a `group_id` whose gr
 no longer exists is treated the same way. Deleting a group rewrites its entries
 and removes the group in one SQLite transaction, so entries are never lost.
 
+## MCP for agents
+
+`internal/mcpserver` runs a second, unpublished listener (`TRANSFER_MCP_ADDR`) in the same
+process, because only one process can hold the store lock and the key. It serves the
+official Go SDK over stateless Streamable HTTP and is started only when
+`TRANSFER_MCP_TOKEN` is set. Tools read the same in-memory entry map as the web UI and
+write through `store.Create`. Tool names have no namespace; the mcp-gateway prefixes them
+(`transfer_search`).
+
+File contents never pass through MCP. `internal/agent` issues one-time upload tickets
+(256-bit random, only the SHA-256 hash is kept in memory, bound to name, size, group and
+expiry) and the web server redeems them on `/api/agent/uploads/…`. An upload creates a
+*pending* entry; completing it clears the mark. Pending entries without a live ticket are
+swept (also at startup, since tickets are not persisted). The limit for this path is an
+encrypted setting (`setting:agent`), capped by `TRANSFER_MAX_FILE_SIZE`. See [MCP](mcp.md).
+
 ## Optional AI titles
 
 Title proposals are made server-side only (CSP keeps the browser on `'self'`).

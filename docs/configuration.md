@@ -14,8 +14,20 @@ mode. The Compose example sets only the required passphrase from `.env`.
 | `TRANSFER_MAX_FILE_SIZE` | `5368709120` | app default | Maximum bytes **per file** (5 GiB). Positive integer, maximum 1 TiB. |
 | `TRANSFER_UPLOAD_TIMEOUT` | `15m` | app default | Maximum read duration of one upload request; minimum `1s`. Align proxy timeouts. |
 | `TRANSFER_CLEANUP_INTERVAL` | `1m` | app default | Interval for deletion of expired entries; minimum `1s`. Expired entries become inaccessible immediately and are also removed at startup. |
+| `TRANSFER_MCP_TOKEN` | unset (MCP off) | unset | Bearer token of the MCP endpoint, at least 32 visible ASCII characters (`openssl rand -hex 32`); shorter fails startup. **Without it there is no MCP listener and no agent upload API.** Also `TRANSFER_MCP_TOKEN_FILE`; not both. See [MCP](mcp.md). |
+| `TRANSFER_MCP_ADDR` | `:8102` | app default | Address of the second, unpublished MCP listener (path `/mcp`). Never publish this port. |
+| `TRANSFER_MCP_MAX_BYTES` | `262144` | app default | Maximum text bytes read or created through MCP and read by `get_file` (1 to 1048576). |
+| `TRANSFER_MCP_READONLY` | `0` | app default | `1` removes the write tools `create`, `upload_file` and `prepare_upload`. |
+| `TRANSFER_MCP_RATE_LIMIT` | `120` | app default | MCP requests per minute across all clients. |
+| `TRANSFER_MCP_HOSTS` | `transfer,localhost,127.0.0.1,::1` | app default | Allowed `Host` (and `Origin`) names without port, comma-separated. |
+| `TRANSFER_PUBLIC_URL` | unset | unset | Public base URL (e.g. `https://transfer-cloud.ddf6.de`) used to build agent upload commands; absolute `http(s)` URL without credentials, query or fragment. |
+| `TRANSFER_UPLOAD_TOKEN_TTL` | `30m` | app default | Lifetime of an agent upload ticket; each accepted chunk extends it by this time. Minimum `1s`. |
 | `TZ` | system timezone | `Europe/Berlin` | Server/log timezone; IANA timezone data is embedded in the binary. Does not change browser-local date display. |
 | `TMPDIR`, `SQLITE_TMPDIR` | system defaults | `/appdata` | Keep fallback temporary files inside the writable volume. Override together with a custom `TRANSFER_DATA_DIR`; SQLite temporary tables/sorts use memory. |
+
+The size limit for agent uploads (default 100 MiB, at most `TRANSFER_MAX_FILE_SIZE`) is
+not an environment variable: it lives in the encrypted settings and is changed on the
+settings page. It applies only to uploads started through MCP.
 
 Fixed protocol limits: 50 MiB per upload chunk, 10 MiB UTF-8 text per entry,
 1024 bytes per title/filename (the title form conservatively allows 256

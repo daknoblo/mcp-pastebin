@@ -376,6 +376,34 @@ test("AI title falls back silently to the first meaningful line when the endpoin
   }
 });
 
+test("agent upload limit: default 100 MiB, saved in the settings, capped by the server and resettable", async ({ page, request }) => {
+  await page.goto("/einstellungen");
+  const field = page.getByLabel("Maximale Dateigröße für Agenten-Uploads (MiB)");
+  await expect(page.getByRole("heading", { name: "Agenten (MCP)" })).toBeVisible();
+  await expect(field).toHaveValue("100");
+  await expect(page.locator("#agent-status")).toContainText("MCP ist ausgeschaltet");
+  await expect(page.locator("#agent-max-help")).toContainText("Obergrenze 5.120 MiB");
+  await field.fill("250");
+  await page.getByRole("button", { name: "Limit speichern" }).click();
+  await expect(page.locator("#notice")).toContainText("Limit für Agenten-Uploads: 250 MiB");
+  expect((await api(request, "GET", "/api/settings/agent")).max_upload).toBe(250 * 1024 * 1024);
+  await page.reload();
+  await expect(field).toHaveValue("250");
+  // The form refuses values above TRANSFER_MAX_FILE_SIZE; the web upload limit is untouched.
+  await field.fill("999999");
+  await page.getByRole("button", { name: "Limit speichern" }).click();
+  expect(await field.evaluate(input => input.validity.rangeOverflow)).toBe(true);
+  expect((await api(request, "GET", "/api/settings/agent")).max_upload).toBe(250 * 1024 * 1024);
+  expect((await request.fetch("/api/settings/agent", { method: "PUT", headers: json, data: { max_upload: 6 * 1024 ** 3 } })).status()).toBe(400);
+  await field.fill("5120");
+  await page.getByRole("button", { name: "Limit speichern" }).click();
+  await expect(page.locator("#notice")).toContainText("Limit für Agenten-Uploads: 5.120 MiB");
+  expect((await api(request, "GET", "/api/config")).max_file_size).toBe(5 * 1024 ** 3);
+  await page.getByRole("button", { name: "Auf Standard zurücksetzen" }).click();
+  await expect(field).toHaveValue("100");
+  expect((await api(request, "GET", "/api/settings/agent")).max_upload).toBe(100 * 1024 * 1024);
+});
+
 test("footer shows the build version", async ({ page }) => {
   await page.goto("/");
   await expect(page.locator("footer")).toContainText(/transfer (v\d+\.\d+\.\d+|dev|latest)/);

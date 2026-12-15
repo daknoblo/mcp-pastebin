@@ -23,6 +23,8 @@ Errors are JSON `{"error":"German message"}` with an appropriate non-2xx status.
 | PUT | `/api/settings/ai` | Save `{enabled,provider,endpoint,model,api_version,api_key,remove_key}`. An empty `api_key` keeps the stored key only for an unchanged provider and endpoint; otherwise the request is rejected |
 | POST | `/api/settings/ai/test` | Same body as `PUT`, not saved; returns `{ok,message}` |
 | POST | `/api/title` | `{"content":"…"}` → `{"title":"…","source":"ai"|"local"}`. Never fails because of the AI endpoint; falls back to a local heuristic |
+| GET | `/api/settings/agent` | `{max_upload,default_max_upload,limit,chunk_size,mcp_enabled,public_url_set}`; `max_upload` is the size limit (bytes) for uploads started through MCP |
+| PUT | `/api/settings/agent` | Save `{"max_upload":bytes}` (1 to `limit`); applies to agent uploads only |
 | DELETE | `/api/entries/<id>` | Delete entry and attachments |
 | POST | `/api/entries/delete` | Bulk delete `{"ids":["…"]}` |
 | GET | `/raw/<id>` | Exact saved source, `text/plain; charset=utf-8` |
@@ -64,3 +66,11 @@ Unfinished uploads are visible and can be individually removed.
 `raw` for rich text returns the **sanitized stored HTML source**, not unsanitized
 clipboard HTML. Syntax highlighting and Markdown rendering never mutate source
 code/text; rendered HTML is a separate response field.
+
+## Agent uploads
+
+With `TRANSFER_MCP_TOKEN` set, four more endpoints serve one-time upload tickets issued
+by the MCP tool `prepare_upload`: `POST /api/agent/uploads/init`, `GET …/status`,
+`PUT …/chunk` and `POST …/complete`. They reuse the chunk rules above, authenticate with the
+ticket (header `X-Transfer-Upload-Token`), need `X-Transfer-Request: 1` like every mutation
+and live under one path prefix. Protocol, errors and limits: [MCP](mcp.md).

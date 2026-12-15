@@ -50,6 +50,9 @@ designed for Docker behind an **HTTPS reverse proxy and Cloudflare Access**.
   the endpoint, with the first ~4,000 characters and a 10-second timeout. Without
   AI or on any error a local heuristic (first meaningful line) is used silently.
   A title you typed yourself is never overwritten.
+- **MCP for agents** (optional, off by default): AI agents can search, read and create
+  entries and upload files through the [mcp-gateway](https://github.com/daknoblo/mcp-gateway);
+  see [MCP für Agenten](#mcp-für-agenten).
 - The footer shows the build version (`vX.Y.Z`, or channel and short commit).
 - Embedded, self-hosted JS/CSS, no CDN or external runtime services.
   Strict script CSP, same-origin mutation protection, security headers,
@@ -123,6 +126,28 @@ or digest. Linux amd64 and arm64 are supported.
 See [installation](docs/installation.md) for Cloudflare/origin protection,
 proxy body limits/timeouts, optional passphrase-file permissions, updates and backups.
 
+## MCP für Agenten
+
+Mit `TRANSFER_MCP_TOKEN` (mindestens 32 Zeichen) startet transfer einen **zweiten, nicht
+veröffentlichten Listener** (`:8102`, Pfad `/mcp`, zustandslos, offizielles Go-SDK). Das
+[mcp-gateway](https://github.com/daknoblo/mcp-gateway) trägt es als Backend `transfer` ein
+(`http://transfer:8102/mcp`, Token = `TRANSFER_MCP_TOKEN`); Clients sehen die Tools als
+`transfer_search`, `transfer_list`, `transfer_list_groups`, `transfer_get`, `transfer_get_file`,
+`transfer_create`, `transfer_upload_file` und `transfer_prepare_upload`. Ohne Token ist MCP aus.
+
+- Agenten dürfen **lesen und anlegen**, nie löschen oder ändern; alle Agenten sehen alle Einträge.
+- Text bis 256 KiB (`TRANSFER_MCP_MAX_BYTES`); **Inhalte gehen im Klartext in den Modell-Kontext**
+  und in die Protokolle des Clients.
+- Kleine Dateien (bis 512 KiB) lädt `transfer_upload_file` direkt hoch (Text oder base64 im Aufruf).
+  Größere Dateien gehen **nicht** durch MCP: `transfer_prepare_upload` liefert ein Einmal-Ticket (30 min)
+  und ein fertiges curl-Skript (nur `curl` nötig, nichts zu installieren); der Upload läuft in
+  50-MiB-Chunks über `TRANSFER_PUBLIC_URL` hinter Cloudflare Access (Service-Token aus
+  `TRANSFER_CF_CLIENT_ID` / `TRANSFER_CF_CLIENT_SECRET` auf dem Gerät). Limit standard 100 MiB,
+  in den Einstellungen änderbar.
+- Compose braucht nur `TRANSFER_MCP_TOKEN` und `TRANSFER_PUBLIC_URL` in der `.env`; Port 8102 bleibt unveröffentlicht.
+
+Alle Tools, Limits, Sicherheitsmodell, Gateway-Eintrag und Owner-Schritte: [docs/mcp.md](docs/mcp.md).
+
 ## Development
 
 ```bash
@@ -147,6 +172,7 @@ permission commands.
 - [Installation: Docker + Cloudflare Access](docs/installation.md)
 - [Architecture and encryption](docs/architecture.md)
 - [HTTP and resumable upload protocol](docs/api.md)
+- [MCP für Agenten: Tools, Upload, Sicherheit](docs/mcp.md)
 
 ## Scope and limitations
 
