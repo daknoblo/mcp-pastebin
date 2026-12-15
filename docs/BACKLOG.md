@@ -1,6 +1,6 @@
 # Backlog – transfer
 
-Stand: 2026-12-15 · Status: MVP und Betriebsgrundlage fertig, Epic „Organisation & Komfort“ in Arbeit, Epic „transfer über MCP“ als Vorschlag, Fragen an den Owner offen
+Stand: 2026-12-15 · Status: MVP und Betriebsgrundlage fertig, Epic „Organisation & Komfort“ in Arbeit, Epic „transfer über MCP“ mit Owner abgestimmt (Runde 2, Start nach dem Gruppen-PR), zwei kleine Rückfragen offen
 
 ## Ziel
 
@@ -40,7 +40,15 @@ Cloudflare (Access) und Traefik.
 | E7 | Betrieb | Compose minimal nach Owner-Vorlage (`127.0.0.1:8101:8080`, `./appdata`, `docker_global`, nur die Passphrase). Das Image bereitet das Datenverzeichnis per `container-init` selbst vor – **kein manuelles `chown`**. |
 | E8 | Sprache | Oberfläche ausschließlich Deutsch. |
 | E9 | Lizenz | MIT. |
-| E10 | Technik | Go 1.26+, `net/http`, `html/template` und schlichtes CSS statt templ/Tailwind; einziger JS-Build ist das eingecheckte CodeMirror-/DOMPurify-Bündel; alles lokal, kein CDN. Distroless, Nicht-root (UID/GID 65532), amd64 und arm64. |
+| E10 | Technik | Go 1.27.x, `net/http`, `html/template` und schlichtes CSS statt templ/Tailwind; einziger JS-Build ist das eingecheckte CodeMirror-/DOMPurify-Bündel; alles lokal, kein CDN. Distroless, Nicht-root (UID/GID 65532), amd64 und arm64. |
+| E11 | MCP: Rolle | Owner 2026-12-15: transfer ist ein Backend des **mcp-gateway** mit Namensraum `transfer_…` (Tools `transfer_search` …); nur im Docker-Netz `docker_global` erreichbar. |
+| E12 | MCP: Endpunkt | Im **selben Binary**, **zweiter, nicht veröffentlichter Listener** (`:8102`, Pfad `/mcp`), getrennt von der Web-Oberfläche. Zustandslos, Go-SDK v1.9.x, eigenes Bearer-Token `TRANSFER_MCP_TOKEN`; ohne Token ist MCP aus. |
+| E13 | MCP: Rechte | Agenten dürfen **lesen und schreiben**: `create` für Text/Code/Markdown mit Gruppe und Ablauf, dazu Datei-Upload (E15). `delete` und `update` gibt es über MCP **nicht**; Löschen bleibt in der Web-Oberfläche (siehe „Später“). |
+| E14 | MCP: Texte | Lesen und Anlegen von Text nur bis 256 KiB (`TRANSFER_MCP_MAX_BYTES`), weil Inhalte im Klartext in den Modell-Kontext gehen und das Gateway 1 MiB je Request und 30 s je Aufruf erlaubt. Größeres läuft als Datei. |
+| E15 | Datei-Upload für Agenten | Der Dateiinhalt geht **nicht** durch MCP. `transfer_prepare_upload` prüft Name, Größe und Gruppe und liefert ein Einmal-Ticket plus fertigen Befehl; `transfer-cli` (oder curl) lädt in 50-MiB-Chunks über den öffentlichen Hostnamen hoch und ordnet die Datei der Gruppe zu. Maximale Größe zunächst **100 MB** (100 MiB), **in den Einstellungen der Web-Oberfläche** änderbar; gilt nur für diesen Weg. |
+| E16 | MCP: Sichtbarkeit | Alle Agenten sehen alle Einträge, keine Trennung nach Gerät, Client oder Gruppe (wie beim Gateway und mcp-vault). |
+| E17 | Zugang Agenten-Upload | Die Agenten laufen auf den Macs des Owners, also geht der Upload über `transfer-cloud.ddf6.de` hinter Cloudflare Access. Dafür braucht transfer einen **Cloudflare-Access-Service-Token** (wie mcp-gateway) plus das Einmal-Ticket der App. Der Service-Token öffnet den ganzen Hostnamen (siehe Epic). **Owner-Schritt** O-1. |
+| E18 | Reihenfolge | Das MCP-Epic beginnt **nach dem Gruppen-PR** (T-10), damit `group` von Anfang an funktioniert. |
 
 ## Sicherheit
 
@@ -48,7 +56,7 @@ Cloudflare (Access) und Traefik.
 - Strikte CSP (Skripte nur extern und same-origin), Same-Origin-Schutz und `X-Transfer-Request` für alle ändernden Requests, zufällige 128-Bit-IDs, keine Pfade aus Nutzereingaben.
 - Logs ohne Inhalte, Suchbegriffe, Titel, Dateinamen und Passphrase. `CF-Connecting-IP` nur fürs Log.
 - Das Krypto-Format ist getestet, aber **nicht unabhängig geprüft** (siehe T-81).
-- Für MCP gelten zusätzliche Regeln, siehe Epic „transfer über MCP“.
+- Für MCP und den Agenten-Upload gelten zusätzliche Regeln, siehe Epic „transfer über MCP“. Der Cloudflare-Service-Token für Agenten öffnet den ganzen Hostnamen (E17).
 
 ## Backlog
 
@@ -60,161 +68,220 @@ Cloudflare (Access) und Traefik.
 - [x] **T-03** Compose nach Owner-Vorlage (`127.0.0.1:8101`, `./appdata`, `docker_global`) und `container-init` statt manuellem `chown`; Shutdown in 5 s. [#7](https://github.com/daknoblo/transfer/pull/7)
 - [x] **T-04** Repo-Standard: MIT-`LICENSE`, `SECURITY.md`, `.npmrc` mit öffentlicher Registry (behebt Dependabot-Fehler bei npm). [#10](https://github.com/daknoblo/transfer/pull/10)
 - [x] **T-05** Dependabot-Updates: `actions/upload-artifact` 7 [#2](https://github.com/daknoblo/transfer/pull/2), `docker/login-action` 4.8.0 [#3](https://github.com/daknoblo/transfer/pull/3), `golang.org/x/net` 0.63.0 [#4](https://github.com/daknoblo/transfer/pull/4), `github/codeql-action` 4.39.5 [#5](https://github.com/daknoblo/transfer/pull/5), `actions/setup-node` 7 [#8](https://github.com/daknoblo/transfer/pull/8), `golang.org/x/crypto` 0.60.0 [#9](https://github.com/daknoblo/transfer/pull/9).
+- [x] **T-06** Go 1.27.5 und `golang.org/x/net` 0.64.0 (GO-2026-7052). [#11](https://github.com/daknoblo/transfer/pull/11)
+- [x] **T-07** Dieses Backlog angelegt, inkl. Vorschlag für das MCP-Epic. [#12](https://github.com/daknoblo/transfer/pull/12)
 
-### Epic „Organisation & Komfort“ (in Arbeit, anderer Worker)
+### Epic „Organisation & Komfort“ (in Arbeit, [#13](https://github.com/daknoblo/transfer/pull/13))
 
 - [ ] **T-10** *(in Arbeit)* Gruppen: in den Einstellungen anlegen, umbenennen, löschen; Tabs zwischen Suche und Liste zum Filtern; Gruppe je Eintrag wählbar.
 - [ ] **T-11** *(in Arbeit)* KI: Endpunkt in den Einstellungen (wie waim/enhancer/forecast-tool) und KI-generierter Titel beim Einfügen.
 - [ ] **T-12** *(in Arbeit)* Formular-Layout: Sprache/Format unter dem Titel, „Textdatei einlesen“ neben dem Titel.
 - [ ] **T-13** *(in Arbeit)* Version im Footer.
 
-### Epic „transfer über MCP“ (Vorschlag, wartet auf Owner-Antworten)
+### Epic „transfer über MCP“ (entschieden, Start nach dem Gruppen-PR)
 
 Agenten (Copilot CLI, VS Code, Claude, Orca …) sollen Einträge **suchen, lesen und
-anlegen**. transfer wird dafür ein **Backend des mcp-gateway** mit Namensraum
-`transfer_…`, nach demselben Muster wie `vault_…`.
+anlegen** und **Dateien hochladen** können. transfer wird dafür ein **Backend des
+mcp-gateway** mit Namensraum `transfer_…`, nach demselben Muster wie `vault_…`.
+Die Entscheidungen E11–E18 stehen oben; hier steht, wie sie umgesetzt werden.
 
 ```
-Client (Copilot CLI, VS Code …)
-   │  transfer_search(query="nginx", group="Server")
+Agent (Mac des Owners)
+   │ transfer_search / transfer_create / transfer_prepare_upload
    ▼
 mcp-gateway  https://mcp-gateway-cloud.ddf6.de/mcp
-   │  Cloudflare Service-Token + Bearer-Token der Clients
-   │  internes Docker-Netz docker_global, internes Token je Backend
+   │ Cloudflare Service-Token + Bearer-Token der Clients
+   │ internes Docker-Netz docker_global, internes Token je Backend
    ▼
-transfer  http://transfer:8102/mcp   (nur wenn TRANSFER_MCP_TOKEN gesetzt ist)
+transfer  http://transfer:8102/mcp      (nur wenn TRANSFER_MCP_TOKEN gesetzt ist)
+
+Dateiinhalt geht NICHT durch MCP:
+Agent ── transfer-cli upload --token … ──▶ Cloudflare Access (Service-Token)
+        ──▶ https://transfer-cloud.ddf6.de/api/agent/uploads/… ──▶ transfer (:8101 → :8080)
 ```
 
 #### Einbettung in die MCP-Architektur
 
 Nach [mcp-gateway](https://github.com/daknoblo/mcp-gateway) (Backlog, README auf `develop`):
 
-- Das Gateway ist der **einzige externe MCP-Endpunkt** (`/mcp`, Cloudflare Access mit Service-Token plus Bearer-Token, Host-/Origin-Prüfung). Backends hängen nur im internen Docker-Netz und tragen ein **eigenes internes Token** (`Authorization: Bearer …`). Header der Clients werden nie weitergereicht.
-- Das Gateway setzt Namensräume davor: Tool `search` im Backend `transfer` heißt für Clients `transfer_search`. Backends werden in der Admin-Oberfläche des Gateways (`/admin`) eingetragen, ohne Neustart.
-- Das Gateway begrenzt Requests auf **1 MiB** (`MCP_GATEWAY_MAX_BODY_BYTES`), Backend-Aufrufe auf **30 s** und 600 Anfragen/min. Das bestimmt, was für Dateien realistisch ist (siehe unten).
-- transfer ist schon im Netz `docker_global`; das Gateway erreicht es dort ohne neue Veröffentlichung. Cloudflare Access und Traefik von transfer bleiben unberührt, weil MCP nicht über den Web-Hostnamen läuft.
+- Das Gateway ist der **einzige externe MCP-Endpunkt** (Cloudflare Access mit Service-Token plus Bearer-Token, Host-/Origin-Prüfung). Backends hängen nur im internen Docker-Netz und tragen ein **eigenes internes Token** (`Authorization: Bearer …`). Header der Clients werden nie weitergereicht.
+- Namensräume: Tool `search` im Backend `transfer` heißt für Clients `transfer_search`. Backends werden in der Admin-Oberfläche des Gateways (`/admin`) eingetragen, ohne Neustart.
+- Das Gateway begrenzt Requests auf **1 MiB** (`MCP_GATEWAY_MAX_BODY_BYTES`), Backend-Aufrufe auf **30 s** und 600 Anfragen/min. Deshalb laufen **keine Dateiinhalte** durch MCP (E14, E15).
+- transfer ist schon im Netz `docker_global`; das Gateway erreicht es dort ohne neue Veröffentlichung.
 
-#### Technik (Vorschlag)
+#### Technik
 
-| Thema | Vorschlag |
+| Thema | Festlegung |
 |---|---|
-| SDK | Offizielles **Go-SDK** `github.com/modelcontextprotocol/go-sdk`. Stand 2026-12-15: **v1.9.1** (2026-12-07; davor v1.9.0, v1.8.0). Unterstützt die Spezifikation **2026-07-28** (ab v1.7.0) sowie 2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05, verlangt Go 1.26 (wie `go.mod` von transfer). mcp-vault plant ebenfalls v1.9.x. Gepinnt, Updates per Dependabot. |
-| Transport | **Streamable HTTP**, zustandslos (`StreamableHTTPOptions{Stateless: true}`): keine Sitzung, kein `Mcp-Session-Id`, GET/DELETE → 405. Passt zum zustandslosen FastMCP-4-Gateway. |
-| Ort | Im **bestehenden Binary**, kein zweiter Container. Der Store ist durch Dateisperre und den Schlüssel im Prozess exklusiv; ein zweiter Prozess könnte die Daten weder öffnen noch entschlüsseln. |
-| Listener | **Zweiter Listener** `TRANSFER_MCP_ADDR` (Standard `:8102`), im Compose **nicht veröffentlicht**. Damit ist `/mcp` weder über Traefik noch über den Cloudflare-Hostnamen erreichbar. Pfad `/mcp`. |
-| Schalter | `TRANSFER_MCP_TOKEN` (oder `_FILE`, aus `.env`), mindestens 32 Byte, Vergleich in konstanter Zeit. **Ohne Token ist MCP aus** (kein Listener). Zu kurzes Token = Startfehler. |
-| Schreiben | `TRANSFER_MCP_WRITE=1` schaltet schreibende Tools ein; Standard aus (nur wenn der Owner Schreiben will, siehe Fragen). |
-| Limits | `TRANSFER_MCP_MAX_BYTES` (Standard 262144 = 256 KiB je Lese-/Schreib-Antwort bzw. -Eingabe), Request-Body ≤ 1 MiB, Rate-Limit (Standard 120 Anfragen/min), Timeout je Aufruf unter den 30 s des Gateways. |
-| Host/Origin | Erlaubte Hosts konfigurierbar (Standard `transfer`, `localhost`, `127.0.0.1`), da der Aufruf aus dem Docker-Netz kommt. |
-| Compose | Eine Zeile mehr in `environment` (`TRANSFER_MCP_TOKEN`); Port 8102 bleibt unveröffentlicht. |
+| SDK | Offizielles **Go-SDK** `github.com/modelcontextprotocol/go-sdk`, Stand 2026-12-15 **v1.9.1** (2026-12-07). Spezifikation **2026-07-28** plus 2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05; zustandslose Option vorhanden. Gepinnt, Updates per Dependabot. |
+| Transport | **Streamable HTTP**, zustandslos (`StreamableHTTPOptions{Stateless: true}`), kein `Mcp-Session-Id`, GET/DELETE → 405. |
+| Ort | Im **bestehenden Binary** (der Store ist durch Dateisperre und den Schlüssel im Prozess exklusiv; ein zweiter Container könnte die Daten nicht öffnen). |
+| Listener | **Zweiter Listener** `TRANSFER_MCP_ADDR` (Standard `:8102`), im Compose **nicht veröffentlicht**; Pfad `/mcp`. Weder über Traefik noch über den Cloudflare-Hostnamen erreichbar. |
+| Schalter | `TRANSFER_MCP_TOKEN` (oder `_FILE`), ≥ 32 Byte, konstante Zeit. **Ohne Token ist MCP aus** (kein Listener). Zu kurzes Token = Startfehler. `TRANSFER_MCP_READONLY=1` schaltet die Schreib-Tools ab (Standard: an). |
+| Limits | `TRANSFER_MCP_MAX_BYTES` (Standard 262144 = 256 KiB) für Texte beim Lesen **und** beim Anlegen; Request-Body ≤ 1 MiB; Rate-Limit (Standard 120/min); Aufruf-Timeout unter den 30 s des Gateways. |
+| Host/Origin | Erlaubte Hosts konfigurierbar (Standard `transfer`, `localhost`, `127.0.0.1`). |
+| Öffentliche URL | `TRANSFER_PUBLIC_URL` (z. B. `https://transfer-cloud.ddf6.de`, optional): nötig, damit `prepare_upload` fertige Befehle liefern kann. Ohne sie fehlt dem Tool die URL und es meldet das als Fehler. |
+| Compose | Zwei Zeilen mehr in `environment` (`TRANSFER_MCP_TOKEN`, `TRANSFER_PUBLIC_URL`); Port 8102 bleibt unveröffentlicht. |
 
-#### Tools (Vorschlag)
+#### Tools
 
 Namen im Backend; Clients sehen sie mit Präfix `transfer_`. Alle Ausgaben sind
-strukturiert (JSON) und enthalten **nur Treffer, die nicht abgelaufen sind**.
+strukturiert (JSON) und enthalten **nur nicht abgelaufene Einträge**. Annotationen
+setzen (`readOnlyHint` bei Lese-Tools), damit Clients Schreib-Tools gesondert
+bestätigen lassen können.
 
 | Tool | Art | Eingabe | Ausgabe |
 |---|---|---|---|
-| `search` | lesen | `query` (Pflicht; Titel, Text, Dateinamen), `group`, `type` (`code`/`markdown`/`rich`/`text`/`files`), `limit` (Standard 20, max. 100) | Zusammenfassungen: `id`, `title`, `type`, `language`, `group`, `created`, `expires`, `size`, Dateianzahl. **Keine Inhalte** im Treffer. |
-| `list` | lesen | `group`, `type`, `sort` (`created`/`size`/…), `limit` | wie `search`, neueste zuerst |
+| `search` | lesen | `query` (Titel, Text, Dateinamen), `group`, `type` (`code`/`markdown`/`rich`/`text`/`files`), `limit` (Standard 20, max. 100) | Zusammenfassungen: `id`, `title`, `type`, `language`, `group`, `created`, `expires`, `size`, Dateianzahl. **Keine Inhalte** im Treffer. |
+| `list` | lesen | `group`, `type`, `sort`, `limit` | wie `search`, neueste zuerst |
 | `list_groups` | lesen | – | Gruppen mit Anzahl der Einträge (nach T-10) |
 | `get` | lesen | `id`, optional `max_bytes` | Metadaten, `content` **byte-genau** als Text (Rich Text: gespeicherter, sanitisierter HTML-Quelltext), Dateiliste. Über dem Limit: `truncated=true`, `total_bytes` und Fehlerhinweis statt stillem Abschneiden. |
-| `create` | schreiben | `title`, `content`, `type` (`text`/`code`/`markdown`), `language`, `group`, `expires` | `id` und Pfad `/entry/<id>`. Legt immer neu an, überschreibt nie. |
-| `delete` | schreiben, destruktiv | `id`, `confirm_title` (muss dem Titel entsprechen) | Bestätigung; löscht Eintrag samt Dateien. Optional (Frage 1). |
-| `update` | schreiben | `id`, geänderte Felder | Setzt voraus, dass transfer überhaupt Bearbeiten kann (heute nicht, siehe T-85). Zurückgestellt. |
-| `get_file` | lesen | `id`, `file_id`, optional `max_bytes` | Metadaten immer. Inhalt nur bis zum Limit: Text als UTF-8, sonst Base64. Größere Dateien: nur Metadaten plus Hinweis auf die Web-Oberfläche. |
-| `upload_file` | schreiben | `id` (bestehender Eintrag), `name`, `text` oder `content_base64` | Dateimetadaten. Nur kleine Dateien bis zum Limit. |
+| `create` | schreiben | `title`, `content`, `type` (`text`/`code`/`markdown`), `language`, `group`, `expires` | `id` und Pfad `/entry/<id>`. Legt immer neu an, überschreibt nie. `group` nur als Name einer **bestehenden** Gruppe (unbekannt = Fehler). `expires` als RFC-3339-Zeitpunkt oder relative Dauer (`7d`); Standard **nie**. |
+| `prepare_upload` | schreiben | `filename`, `size` (Byte), `group`, `expires`, optional `title` | Prüft Dateiname, Größenlimit (Einstellung, Standard 100 MiB) und Gruppe; gibt zurück: Einmal-Token, Ablaufzeit des Tokens, fertigen CLI-Befehl und curl-Fallback. Lädt selbst **nichts** hoch. |
+| `prepare_download` *(optional, T-47)* | lesen | `id`, `file_id` | wie `prepare_upload`: Einmal-Token plus Befehl zum Herunterladen größerer Dateien. |
+| `get_file` | lesen | `id`, `file_id`, optional `max_bytes` | Metadaten immer. Inhalt nur bis `TRANSFER_MCP_MAX_BYTES`: Text als UTF-8, sonst Base64. Größere Dateien: nur Metadaten plus Hinweis auf `prepare_download`. |
 
-Annotationen setzen (`readOnlyHint`, `destructiveHint`), damit Clients Schreib-Tools
-gesondert bestätigen lassen können.
+`delete` und `update` gibt es über MCP **nicht** (E13); Löschen bleibt in der
+Web-Oberfläche. Kleine Textdateien (Logs, Konfigurationen) legt ein Agent einfach
+mit `create` als Text/Code an.
 
-#### Dateien über MCP: Bewertung
+#### Datei-Upload für Agenten: Vorschlag
 
-**5 GiB über MCP sind unrealistisch.** Jede Datei, die ein Agent liest, landet als Text
-oder Base64 (+ 33 %) **im Modell-Kontext**, und das Gateway lässt nur 1 MiB je Request
-und 30 s je Aufruf zu. Selbst 10 MiB sind als Tool-Ergebnis unbrauchbar (Kontextfenster,
-Kosten, Zeitlimit).
+Ziel: Ein Agent lädt **automatisch** eine Datei hoch und ordnet sie einer Gruppe zu,
+ohne dass der Inhalt durch MCP oder durch den Modell-Kontext läuft. Der Agent läuft
+auf den **Macs des Owners**, nicht auf dem VPS; der Upload geht deshalb über den
+**öffentlichen** Hostnamen (`transfer-cloud.ddf6.de`) hinter Cloudflare Access.
 
-- **Lesen:** Metadaten (Name, Größe, Datum) immer. Textdateien bis zum Limit (Standard 256 KiB) als Text; Binärdateien nur bis zum Limit als Base64, sonst Metadaten. Das deckt Logs, Konfigurationen und kleine Skripte ab.
-- **Schreiben:** nur kleine Dateien bis etwa 512 KiB (Base64 passt dann unter das 1-MiB-Request-Limit des Gateways). Größere Dateien bleiben in der Web-Oberfläche (50-MiB-Chunks, fortsetzbar).
-- **Echter Großtransfer** wäre nur mit einem eigenen Weg am MCP vorbei sinnvoll (z. B. Kommandozeilenwerkzeug `transferctl` über Cloudflare Service-Token, vgl. `quizctl`), siehe T-86. Das ist **nicht** Teil des MCP-Epics.
+Ablauf:
 
-#### Sicherheit
+1. Der Agent ruft `transfer_prepare_upload(filename, size, group, expires?)`. transfer prüft Dateiname, Größe gegen das konfigurierte Limit und die Gruppe und legt ein **Upload-Ticket** an.
+2. Das Tool liefert einen fertigen Befehl, z. B.
+   `transfer-cli upload "<Pfad>/bericht.pdf" --url https://transfer-cloud.ddf6.de --token tu_…`
+   und als Alternative ohne CLI eine Folge von `curl`-Befehlen (höchstens zwei Chunks bei 100 MiB).
+3. Der Agent führt den Befehl lokal aus. `transfer-cli` prüft, ob Dateiname und Größe zum Ticket passen, und lädt in **50-MiB-Chunks** hoch (unter dem 100-MB-Limit von Cloudflare), mit Wiederaufnahme nach Abbruch. Anmeldung bei Cloudflare über Service-Token aus der Umgebung.
+4. Der Eintrag (Typ `files`, Titel = Dateiname oder `title`, Gruppe, Ablauf) entsteht beim ersten Chunk-Aufruf; nach `complete` ist das Ticket verbraucht.
 
-- **Inhalte gehen im Klartext in den Modell-Kontext** und in die Sitzungsprotokolle des Clients (und ggf. des Modellanbieters). Einträge, die Zugangsdaten enthalten (jemand fügt Tokens ein), werden damit auch weitergegeben. Das ist die eigentliche Abwägung dieses Epics; die Verschlüsselung ruhender Daten (E3) hilft hier nicht. Hinweis gehört in die Doku (T-53) und in die Tool-Beschreibung.
-- **Prompt-Injection:** Inhalte eines Eintrags sind Daten, keine Anweisungen. Ausgabe klar als Daten kennzeichnen; schreibende Tools nur mit `TRANSFER_MCP_WRITE`, `delete` mit Titelbestätigung.
-- **Lesen und Schreiben getrennt:** Standard nur lesend; Schreib-Tools werden ohne Schalter gar nicht registriert.
-- **Audit-Log:** Zeit, Tool, Eintrags-ID, Ergebnis, Dauer, Bytes – **nie** Titel, Suchbegriffe, Dateinamen, Argumente oder Inhalte.
-- **Limits:** Größe je Antwort/Eingabe, Request-Body, Rate-Limit, Timeout. Suche liefert höchstens 100 Treffer ohne Inhalte.
-- **Zugang:** eigenes Bearer-Token (konstante Zeit, ≥ 32 Byte, nie loggen), getrennt vom Gateway-Token der Clients; Port nicht veröffentlicht; Host-/Origin-Prüfung; Start ohne Token = MCP aus.
-- **Keine Teilen-Links:** MCP erzeugt nie URLs mit Zugriffsrecht (E2).
+**Upload-Ticket:** 256 Bit zufällig, nur der Hash liegt im Speicher des Prozesses (ein Neustart macht Tickets ungültig, der Agent fragt neu an). Standardlaufzeit 30 min (`TRANSFER_UPLOAD_TOKEN_TTL`). Gebunden an Dateiname, Größe, Gruppe und Ablauf; ein Ticket erlaubt genau **einen** Upload. Übertragen im Header `X-Transfer-Upload-Token`, nie in URL oder Log.
+
+**Endpunkte** (auf dem öffentlichen Listener; ändernde Requests brauchen wie bisher `X-Transfer-Request: 1`, was ein CLI ohne `Origin` problemlos sendet):
+
+| Methode | Pfad | Zweck |
+|---|---|---|
+| POST | `/api/agent/uploads/init` | Eintrag und Datei anlegen, liefert Datei-ID, Offset und `chunk_size` |
+| GET | `/api/agent/uploads/status` | Offset zum Fortsetzen |
+| PUT | `/api/agent/uploads/chunk` | genau ein Chunk bei `Upload-Offset` (Logik wie `PUT …/files/<file>`) |
+| POST | `/api/agent/uploads/complete` | abschließen, Ticket verbrauchen |
+
+Die Endpunkte nutzen die vorhandenen Store-Funktionen (`AddFile`, `Upload`, `Complete`)
+und die gleiche Verschlüsselung. Das **Limit für diesen Weg** (Standard **100 MiB**, in der
+Praxis „100 MB“) steht in den **Einstellungen der Web-Oberfläche**; es ist durch
+`TRANSFER_MAX_FILE_SIZE` (5 GiB) nach oben begrenzt und gilt **nur** für Agenten-Uploads.
+Die Web-Oberfläche behält ihre 5 GiB.
+
+**Download analog (optional):** `transfer_prepare_download(id, file_id)` liefert Ticket und
+`transfer-cli download --token … -o <Pfad>`; Endpunkt `GET /api/agent/downloads`. Gleiches
+Limit wie der Upload, damit ein Agent nicht unbemerkt Gigabyte zieht.
+
+**Warum nicht einfach Base64 durch MCP?** 100 MiB wären als Base64 133 MiB, also 133× das
+Request-Limit des Gateways und weit über den 30 s Timeout und jedes Kontextfenster.
+
+**Ehrliche Einordnung des Tokens:** transfer hat keinen Login. Der **Cloudflare-Service-Token
+öffnet den ganzen Hostnamen** (siehe cloudflare-config, `docs/adding-a-site.md`, Abschnitt
+`service_token`), also auch Lesen und Löschen aller Einträge über die Web-API. Das
+Upload-Ticket begrenzt nur den Agenten-Weg (Größe, Gruppe, Dateiname, einmalig) und macht
+ihn prüfbar; es ist **keine** Sicherheitsgrenze gegenüber jemandem, der den Service-Token
+besitzt. Wer den Service-Token schützt (Schlüsselbund, nicht im Repo, nicht in Logs),
+schützt den ganzen Bestand. Engere Variante: Frage 1.
+
+#### Sicherheit (MCP und Agenten-Upload)
+
+- **Inhalte gehen im Klartext in den Modell-Kontext** und in die Sitzungsprotokolle des Clients (und ggf. des Modellanbieters). Einträge, die Zugangsdaten enthalten, werden damit mit weitergegeben; die Verschlüsselung ruhender Daten (E3) hilft hier nicht. Alle Agenten sehen alle Einträge (E16). Hinweis gehört in die Doku (T-53) und in die Tool-Beschreibung.
+- **Prompt-Injection:** Inhalte eines Eintrags sind Daten, keine Anweisungen; Ausgabe als Daten kennzeichnen. Schreib-Tools nur anlegend, nie überschreibend oder löschend.
+- **Audit-Log:** Zeit, Tool, Eintrags-ID, Ergebnis, Dauer, Bytes – **nie** Titel, Suchbegriffe, Dateinamen, Argumente, Inhalte oder Tokens.
+- **Limits:** Größe je Antwort/Eingabe, Request-Body, Rate-Limit, Timeout; Datei-Limit aus den Einstellungen; Fehlversuche mit falschem Ticket werden gezählt und gedrosselt.
+- **Zugang MCP:** eigenes Bearer-Token (konstante Zeit, ≥ 32 Byte, nie loggen), getrennt vom Gateway-Token der Clients; Port nicht veröffentlicht; Start ohne Token = MCP aus.
+- **Zugang Upload:** Cloudflare Access (Service-Token) **und** Upload-Ticket.
+- **Keine Teilen-Links:** weder MCP noch Tickets erzeugen URLs mit dauerhaftem Zugriffsrecht (E2).
 
 #### Aufteilung
 
-**Epic 1 – MCP lesend (MVP)**
+Ein Worker kann jeden Eintrag direkt umsetzen. **Voraussetzung für alle:** T-10 (Gruppen)
+und der Einstellungs-Speicher aus T-10/T-11 sind gemergt. Reihenfolge: Epic 1 → 2 → 3 → 4;
+Epic 3 kann nach T-21 parallel zu Epic 2 laufen.
 
-- [ ] **T-20** Konfiguration: `TRANSFER_MCP_TOKEN` (`_FILE`), `TRANSFER_MCP_ADDR`, `TRANSFER_MCP_MAX_BYTES`, Validierung mit klaren Startfehlern; ohne Token kein Listener.
-- [ ] **T-21** MCP-Server im Binary: go-sdk v1.9.x gepinnt, Streamable HTTP zustandslos, zweiter Listener, Pfad `/mcp`, Bearer-Prüfung (konstante Zeit), Host-/Origin-Prüfung, Body- und Rate-Limit, Timeouts.
-- [ ] **T-22** Tools `search`, `list`, `get` (byte-genau, Größenlimit mit `truncated`), `list_groups` (nach T-10); Annotationen `readOnlyHint`.
-- [ ] **T-23** Audit-Log ohne Inhalte (siehe Sicherheit).
-- [ ] **T-24** Tests: Auth (fehlend/falsch/richtig), Limits, Rate-Limit, Byte-Treue (Tabs, CRLF, BOM), abgelaufene Einträge → 404, nichts davon im Log; Integrationstest mit go-sdk-Client.
+**Epic 1 – MCP-Grundlage und Lesen (MVP)**
 
-**Epic 2 – MCP schreibend (optional, Schalter)**
+- [ ] **T-20** Konfiguration in `internal/config`: `TRANSFER_MCP_TOKEN` (`_FILE`), `TRANSFER_MCP_ADDR` (Standard `:8102`), `TRANSFER_MCP_MAX_BYTES` (262144), `TRANSFER_MCP_READONLY`, `TRANSFER_PUBLIC_URL`; Validierung mit klaren Startfehlern (Token < 32 Byte, ungültige URL); ohne Token kein Listener. Dokumentation in `docs/configuration.md`.
+- [ ] **T-21** MCP-Server im Binary (`internal/mcp`): go-sdk v1.9.x gepinnt, Streamable HTTP zustandslos, zweiter Listener, Pfad `/mcp`, Bearer-Prüfung in konstanter Zeit, Host-/Origin-Prüfung, Body- und Rate-Limit, Timeouts; sauberes Herunterfahren zusammen mit dem Haupt-Listener.
+- [ ] **T-22** Lese-Tools `search`, `list`, `list_groups`, `get` (byte-genau, `truncated`), Annotationen `readOnlyHint`, deutsche Tool-Beschreibungen mit Klartext-Hinweis.
+- [ ] **T-23** Audit-Log ohne Inhalte (siehe Sicherheit), JSON-Log wie das übrige Logging.
+- [ ] **T-24** Tests: Auth (fehlend/falsch/richtig), Limits, Rate-Limit, Byte-Treue (Tabs, CRLF, BOM), abgelaufene Einträge → nicht auffindbar, nichts davon im Log; Integrationstest mit go-sdk-Client gegen den Listener.
 
-- [ ] **T-30** `TRANSFER_MCP_WRITE=1` schaltet Schreib-Tools ein; Standard aus.
-- [ ] **T-31** `create` (Titel, Inhalt, Typ `text`/`code`/`markdown`, Sprache, Gruppe, Ablaufdatum); gleiche Prüfungen wie die Web-API (10 MiB Text, Titel 1024 Byte, Sanitizing).
-- [ ] **T-32** `delete` mit Titelbestätigung (nur falls der Owner Löschen will).
-- [ ] **T-33** `update` (zurückgestellt, braucht T-85).
+**Epic 2 – MCP Schreiben (MVP)**
 
-**Epic 3 – Dateien über MCP**
+- [ ] **T-30** Tool `create` (`title`, `content`, `type` `text`/`code`/`markdown`, `language`, `group`, `expires`): gleiche Prüfungen wie die Web-API (Titel 1024 Byte, Text höchstens `TRANSFER_MCP_MAX_BYTES`, Sanitizing, Gruppe muss existieren, `expires` RFC 3339 oder relativ, Standard nie); mit `TRANSFER_MCP_READONLY=1` nicht registriert.
+- [ ] **T-31** Tests: unbekannte Gruppe, ungültiger Ablauf, zu großer Inhalt, Round-Trip `create` → `get` byte-genau, `READONLY` blendet das Tool aus, Audit-Eintrag ohne Titel.
 
-- [ ] **T-40** `get_file`: Metadaten immer, kleine Dateien als Text/Base64 bis `TRANSFER_MCP_MAX_BYTES`, sonst Hinweis auf die Web-Oberfläche.
-- [ ] **T-41** `upload_file` für kleine Dateien (bis ≈ 512 KiB) an bestehenden Eintrag; nur mit Schreib-Schalter.
-- [ ] **T-42** Klare Fehlermeldungen für zu große Dateien (Größe, Limit, Verweis auf Web-Oberfläche); Test mit Datei über dem Limit.
+**Epic 3 – Datei-Upload für Agenten (MVP)**
+
+- [ ] **T-40** Einstellung „Maximale Dateigröße für Agenten-Uploads“ in der Web-Oberfläche (Standard 100 MiB, Obergrenze `TRANSFER_MAX_FILE_SIZE`, Anzeige in MB/MiB), im Einstellungs-Speicher; Lesezugriff für den MCP-Teil.
+- [ ] **T-41** Upload-Tickets im Server (`internal/web` oder `internal/agent`): Erzeugen, Hash im Speicher, TTL (`TRANSFER_UPLOAD_TOKEN_TTL`, Standard 30 min), einmalig, Bindung an Name/Größe/Gruppe/Ablauf, Drosselung bei Fehlversuchen; Endpunkte `init`/`status`/`chunk`/`complete` unter `/api/agent/uploads/…` auf Basis von `AddFile`/`Upload`/`Complete`.
+- [ ] **T-42** Tool `prepare_upload`: prüft Dateiname (ohne Pfad, ≤ 1024 Byte), Größe gegen T-40 und Gruppe; liefert Ticket, Ablaufzeit, Befehl für `transfer-cli` und curl-Fallback; Fehler mit klaren deutschen Meldungen (Limit, Gruppe unbekannt, `TRANSFER_PUBLIC_URL` fehlt).
+- [ ] **T-43** `cmd/transfer-cli` (nur Standardbibliothek): `transfer-cli upload <datei> --url … --token …`; Cloudflare-Zugang aus Umgebung `TRANSFER_CF_CLIENT_ID`/`TRANSFER_CF_CLIENT_SECRET` (als `CF-Access-Client-Id`/`-Secret`); prüft Name/Größe, 50-MiB-Chunks, Fortschritt, Wiederaufnahme über `status`, klare Exit-Codes; Secrets nie in Ausgaben.
+- [ ] **T-44** curl-Fallback in `prepare_upload`: fertige Befehlsfolge (`dd`/`curl`) mit den Offsets für die konkrete Größe, ohne installierte CLI lauffähig auf macOS; Test gegen Testserver.
+- [ ] **T-45** Aufräumen: Agenten-Uploads, deren Ticket abgelaufen ist, ohne `complete` werden samt Eintrag gelöscht; Audit ohne Dateinamen.
+- [ ] **T-46** Tests: Limit überschritten, unbekannte Gruppe, Ticket falsch/abgelaufen/wiederverwendet, Größe weicht ab, Wiederaufnahme nach Abbruch, 100 MiB in zwei Chunks, Ticket nie im Log, Integrationstest `transfer-cli` gegen Testserver.
+- [ ] **T-47** *(optional)* Download: `prepare_download`, `GET /api/agent/downloads`, `transfer-cli download`; gleiches Limit.
+- [ ] **T-48** `transfer-cli` als Release-Asset (darwin arm64/amd64, linux amd64/arm64, Prüfsummen) im Release-Workflow; **setzt T-82 voraus** (heute keine GitHub-Releases). Bis dahin: `go build ./cmd/transfer-cli` oder curl-Fallback.
 
 **Epic 4 – Gateway, Doku, Client**
 
-- [ ] **T-50** Compose-Beispiel: `TRANSFER_MCP_TOKEN` in `environment`, Port 8102 bewusst nicht veröffentlicht.
-- [ ] **T-51** Backend im Gateway eintragen (Admin-Oberfläche): Namensraum `transfer`, URL `http://transfer:8102/mcp`, internes Token.
-- [ ] **T-52** Gateway-Limits prüfen (Body 1 MiB, Timeout 30 s); nur anheben, wenn Owner größere Dateien will (Frage 2).
-- [ ] **T-53** `docs/mcp.md` und README-Abschnitt (Deutsch): Tools, Konfiguration, Sicherheitsmodell inkl. Klartext im Modell-Kontext, Client-Beispiel für `~/.copilot/mcp-config.json` mit den drei Headern (`CF-Access-Client-Id`, `CF-Access-Client-Secret`, `Authorization: Bearer …`).
-- [ ] **T-54** Ende-zu-Ende-Test über das Gateway (suchen, lesen, anlegen) mit Stub-Gateway im CI.
+- [ ] **T-50** Compose-Beispiel: `TRANSFER_MCP_TOKEN` und `TRANSFER_PUBLIC_URL` in `environment`, Port 8102 bewusst nicht veröffentlicht; `.env`-Hinweis.
+- [ ] **T-51** *(Owner)* Backend im Gateway eintragen (Admin-Oberfläche): Namensraum `transfer`, URL `http://transfer:8102/mcp`, internes Token = `TRANSFER_MCP_TOKEN`.
+- [ ] **T-52** Gateway-Limits prüfen: Body 1 MiB und 30 s genügen für alle Tools (keine Dateiinhalte); nichts anheben.
+- [ ] **T-53** `docs/mcp.md` und README-Abschnitt (Deutsch): Tools, Konfiguration, Sicherheitsmodell inkl. Klartext im Modell-Kontext und Reichweite des Service-Tokens, Client-Beispiel für `~/.copilot/mcp-config.json` (Gateway mit den drei Headern, Tools heißen `transfer_…`), Umgebung für `transfer-cli`, Upload-Ablauf.
+- [ ] **T-54** Ende-zu-Ende-Test: Agent-Fluss über Stub-Gateway (suchen, lesen, anlegen, `prepare_upload` → CLI → Eintrag in Gruppe) im CI.
+
+#### Owner-Schritte (außerhalb des Repos)
+
+- [ ] **O-1** **Cloudflare:** In cloudflare-config den Eintrag `transfer` (Subdomain `transfer-cloud`, Origin `http://127.0.0.1:8101`) in `infra/sites.auto.tfvars` um `service_token = true` ergänzen (optional `service_token_duration`, Standard `8760h` = 1 Jahr), anwenden. Client-ID und -Secret stehen **nur einmal** im Terraform-Output `service_tokens`; sofort sichern.
+- [ ] **O-2** Service-Token auf den Macs ablegen (Schlüsselbund bzw. Umgebung `TRANSFER_CF_CLIENT_ID` / `TRANSFER_CF_CLIENT_SECRET`), nicht ins Repo. Ablauf nach einem Jahr vormerken.
+- [ ] **O-3** Auf dem VPS in `.env`: `TRANSFER_MCP_TOKEN` (`openssl rand -hex 32`) und `TRANSFER_PUBLIC_URL=https://transfer-cloud.ddf6.de`.
+- [ ] **O-4** Backend im Gateway eintragen (T-51) und die Clients wie gehabt über das Gateway verwenden; die Datei-Uploads brauchen zusätzlich O-1/O-2.
 
 #### Offene Fragen an den Owner (mit Empfehlung)
 
-1. **Nur lesen oder auch schreiben/löschen?**
-   Empfehlung: **MVP nur lesend**. Danach `create` hinter dem Schalter `TRANSFER_MCP_WRITE`. **Kein `delete` und kein `update` über MCP**: Löschen bleibt in der Web-Oberfläche, und transfer kann gespeicherte Einträge heute gar nicht bearbeiten.
-2. **Dateien über MCP – ja/nein, bis zu welcher Größe?**
-   Empfehlung: **Ja, aber klein.** Metadaten immer, Inhalt nur bis **256 KiB** (Text oder Base64) lesen; Hochladen höchstens ≈ **512 KiB** und erst nach dem Schreib-Schalter. Große Dateien (bis 5 GiB) nicht über MCP: Gateway-Limit 1 MiB je Request, 30 s Timeout und der Modell-Kontext machen das unbrauchbar. Für Großes bei Bedarf später ein eigenes CLI (T-86).
-3. **Endpunkt im transfer-Binary oder eigener Container?**
-   Empfehlung: **im Binary, auf zweitem, nicht veröffentlichtem Listener** (`:8102`, Pfad `/mcp`). Ein eigener Container könnte die verschlüsselten Daten nicht öffnen (Dateisperre, Schlüssel nur im Prozess) und müsste über die Web-API gehen.
-4. **Parameter bei `create`: Gruppe und Ablauf?**
-   Empfehlung: `group` nur als **Name einer bestehenden Gruppe** (unbekannt → Fehler, nichts wird automatisch angelegt; leer = ohne Gruppe). `expires` optional als absoluter RFC-3339-Zeitpunkt **oder** relative Dauer (`7d`); **Standard nie**, wie in der Web-Oberfläche. Typen nur `text`, `code`, `markdown` (kein Rich Text), `language` optional.
-5. **Sollen alle Einträge für Agenten sichtbar sein?**
-   Empfehlung: **Ja, ohne Trennung** (wie beim Gateway und mcp-vault: wer das Gateway erreicht, sieht alles), aber mit dem Hinweis, dass Inhalte im Klartext in den Modell-Kontext gehen. Optional später: Gruppen als „nicht über MCP“ markieren (T-87).
-6. **Namensraum und Reihenfolge?**
-   Empfehlung: Namensraum **`transfer`** (Tools `transfer_search` …). Beginnen, sobald Gruppen (T-10) gemergt sind, damit `group` von Anfang an funktioniert; bis dahin ohne Gruppenfilter.
+Die sechs ursprünglichen MCP-Fragen sind beantwortet (E11–E18). Neu aus der Ausarbeitung:
+
+1. **Service-Token auf den ganzen Hostnamen oder enger?**
+   Der Cloudflare-Service-Token öffnet **alles** an `transfer-cloud.ddf6.de`, nicht nur den Upload (kein Login in der App). Empfehlung: **für den Start ja** (wie beim mcp-gateway, einfach, Token im Schlüsselbund). Wenn das zu weit geht, später ein **eigener Upload-Hostname** mit eigenem Listener, der nur `/api/agent/…` bedient (T-91); der Token öffnet dann nur den Agenten-Weg.
+2. **Wie kommt `transfer-cli` auf die Macs?**
+   Empfehlung: **curl-Fallback sofort** (T-44, keine Installation), **CLI als Release-Asset**, sobald es GitHub-Releases gibt (T-82 vorziehen, T-48); bis dahin lokal bauen (`go build ./cmd/transfer-cli`).
 
 ### Später
 
 - [ ] **T-80** Passphrase-Rotation bzw. Migration (Export/Import); fehlt bewusst im MVP, Passphrase-Wechsel per Umgebung rotiert **nicht**.
 - [ ] **T-81** Unabhängiges Krypto-Review (Argon2id-Parameter, `TRS1`-Stream-Format, AAD-Bindung).
-- [ ] **T-82** GitHub-Releases und Versionierung (heute keine Releases, nur Image-Tags aus `main`/`develop`); Ergänzung zur Version im Footer (T-13), Changelog.
+- [ ] **T-82** GitHub-Releases und Versionierung (heute keine Releases, nur Image-Tags aus `main`/`develop`); Ergänzung zur Version im Footer (T-13), Changelog; Voraussetzung für T-48.
 - [ ] **T-83** Bild-/Dateivorschau (Bilder, PDF) in der Liste.
 - [ ] **T-84** Verschlüsseltes Backup/Export des Datenverzeichnisses als Werkzeug im Container.
 - [ ] **T-85** Gespeicherte Einträge bearbeiten (heute nicht möglich; Voraussetzung für MCP `update`).
-- [ ] **T-86** Kommandozeilenwerkzeug `transferctl` für große Dateien (Upload in 50-MiB-Chunks über Cloudflare Service-Token), vgl. `quizctl`.
-- [ ] **T-87** Gruppen als „nicht über MCP sichtbar“ markieren.
-- [ ] **T-88** Bereichs-/Resume-Downloads (heute nicht unterstützt).
-- [ ] **T-89** Teilen-Links – **bewusst nicht** (E2). Nur aufnehmen, falls der Owner die Entscheidung ändert.
+- [ ] **T-86** Bereichs-/Resume-Downloads (heute nicht unterstützt).
+- [ ] **T-87** Gruppen als „nicht über MCP sichtbar“ markieren (heute sehen Agenten alles, E16).
+- [ ] **T-88** Teilen-Links – **bewusst nicht** (E2). Nur aufnehmen, falls der Owner die Entscheidung ändert.
+- [ ] **T-90** MCP `delete` (mit Titelbestätigung) und `update` – vom Owner nicht verlangt; `update` setzt T-85 voraus. Bis dahin Löschen/Bearbeiten nur in der Web-Oberfläche.
+- [ ] **T-91** Eigener Upload-Hostname und -Listener nur für `/api/agent/…`, damit der Cloudflare-Service-Token nicht den ganzen Bestand öffnet (siehe Frage 1).
+- [ ] **T-92** Dateien größer als das Agenten-Limit (bis 5 GiB) per `transfer-cli` mit Chunk-Wiederaufnahme über mehrere Läufe; Limit in den Einstellungen anheben, falls gewünscht.
 
 ## Voraussetzungen
 
-- [ ] **Cloudflare Access** schützt den Hostnamen von transfer vor dem ersten produktiven Start (außerhalb des Repos, cloudflare-config).
-- [ ] **mcp-gateway** läuft mit Admin-Oberfläche und kann das Backend `transfer` im Netz `docker_global` erreichen (Epic 4); Stand: Gateway-MVP auf `develop`.
+- [ ] **Cloudflare Access** schützt den Hostnamen von transfer vor dem ersten produktiven Start (außerhalb des Repos, cloudflare-config); für den Agenten-Upload zusätzlich der Service-Token (O-1).
+- [ ] **mcp-gateway** läuft mit Admin-Oberfläche und kann das Backend `transfer` im Netz `docker_global` erreichen (T-51); Stand: Gateway-MVP auf `develop`.
+- [ ] **Gruppen-PR** (T-10) gemergt, bevor das MCP-Epic beginnt.
 - [ ] **Passphrase sichern**, getrennt vom Backup des Datenverzeichnisses: verloren = Daten verloren.
 
 ## Offene Fragen
 
-Die sechs Fragen zum Epic „transfer über MCP“ stehen oben mit Empfehlung. Alle anderen
-Punkte sind entschieden oder stehen unter „Später“.
+Zwei neue Fragen (Service-Token-Reichweite, Verteilung von `transfer-cli`) stehen im Epic
+„transfer über MCP“ mit Empfehlung; beide blockieren den Start nicht. Alles andere ist
+entschieden (E1–E18) oder steht unter „Später“.
