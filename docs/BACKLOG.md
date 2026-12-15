@@ -1,6 +1,6 @@
 # Backlog – transfer
 
-Stand: 2026-12-15 · Status: MVP und Betriebsgrundlage fertig, Epic „Organisation & Komfort“ umgesetzt (PR #13), Epic „transfer über MCP“ mit Owner abgestimmt (Runde 2, Start nach dem Gruppen-PR), zwei kleine Rückfragen offen
+Stand: 2026-12-15 · Status: MVP und Betriebsgrundlage fertig, Epic „Organisation & Komfort“ umgesetzt (PR #13), Epic „transfer über MCP“ umgesetzt (PR #15; offen: Owner-Schritte O-1 … O-4, T-47, T-48), zwei kleine Rückfragen offen
 
 ## Ziel
 
@@ -25,7 +25,7 @@ Cloudflare (Access) und Traefik.
 - Repo `daknoblo/transfer` ist **öffentlich**, `main` per Ruleset geschützt (nur über PR).
   CI (Go, Browser-Tests, Container-Smokes), CodeQL, Dependabot und Release nach ghcr.io
   (`main`, `develop`, Versionstags) laufen.
-- Noch **keine GitHub-Releases**, noch keine Gruppen, kein KI, keine MCP-Schnittstelle.
+- Noch **keine GitHub-Releases**. Gruppen, KI-Titel und die MCP-Schnittstelle (`docs/mcp.md`) sind umgesetzt.
 
 ## Entscheidungen
 
@@ -78,7 +78,7 @@ Cloudflare (Access) und Traefik.
 - [x] **T-12** Formular-Layout: Sprache/Format unter dem Titel, „Textdatei einlesen“ neben dem Titel. [#13](https://github.com/daknoblo/transfer/pull/13)
 - [x] **T-13** Version im Footer. [#13](https://github.com/daknoblo/transfer/pull/13)
 
-### Epic „transfer über MCP“ (entschieden, Start nach dem Gruppen-PR)
+### Epic „transfer über MCP“ (umgesetzt in [#15](https://github.com/daknoblo/transfer/pull/15); Owner-Schritte und T-47/T-48 offen)
 
 Agenten (Copilot CLI, VS Code, Claude, Orca …) sollen Einträge **suchen, lesen und
 anlegen** und **Dateien hochladen** können. transfer wird dafür ein **Backend des
@@ -211,36 +211,36 @@ Epic 3 kann nach T-21 parallel zu Epic 2 laufen.
 
 **Epic 1 – MCP-Grundlage und Lesen (MVP)**
 
-- [ ] **T-20** Konfiguration in `internal/config`: `TRANSFER_MCP_TOKEN` (`_FILE`), `TRANSFER_MCP_ADDR` (Standard `:8102`), `TRANSFER_MCP_MAX_BYTES` (262144), `TRANSFER_MCP_READONLY`, `TRANSFER_PUBLIC_URL`; Validierung mit klaren Startfehlern (Token < 32 Byte, ungültige URL); ohne Token kein Listener. Dokumentation in `docs/configuration.md`.
-- [ ] **T-21** MCP-Server im Binary (`internal/mcp`): go-sdk v1.9.x gepinnt, Streamable HTTP zustandslos, zweiter Listener, Pfad `/mcp`, Bearer-Prüfung in konstanter Zeit, Host-/Origin-Prüfung, Body- und Rate-Limit, Timeouts; sauberes Herunterfahren zusammen mit dem Haupt-Listener.
-- [ ] **T-22** Lese-Tools `search`, `list`, `list_groups`, `get` (byte-genau, `truncated`), Annotationen `readOnlyHint`, deutsche Tool-Beschreibungen mit Klartext-Hinweis.
-- [ ] **T-23** Audit-Log ohne Inhalte (siehe Sicherheit), JSON-Log wie das übrige Logging.
-- [ ] **T-24** Tests: Auth (fehlend/falsch/richtig), Limits, Rate-Limit, Byte-Treue (Tabs, CRLF, BOM), abgelaufene Einträge → nicht auffindbar, nichts davon im Log; Integrationstest mit go-sdk-Client gegen den Listener.
+- [x] **T-20** Konfiguration in `internal/config`: `TRANSFER_MCP_TOKEN` (`_FILE`), `TRANSFER_MCP_ADDR` (Standard `:8102`), `TRANSFER_MCP_MAX_BYTES` (262144), `TRANSFER_MCP_READONLY`, `TRANSFER_PUBLIC_URL`; Validierung mit klaren Startfehlern (Token < 32 Byte, ungültige URL); ohne Token kein Listener. Dokumentation in `docs/configuration.md`. [#15](https://github.com/daknoblo/transfer/pull/15)
+- [x] **T-21** MCP-Server im Binary (`internal/mcp`): go-sdk v1.9.x gepinnt, Streamable HTTP zustandslos, zweiter Listener, Pfad `/mcp`, Bearer-Prüfung in konstanter Zeit, Host-/Origin-Prüfung, Body- und Rate-Limit, Timeouts; sauberes Herunterfahren zusammen mit dem Haupt-Listener. [#15](https://github.com/daknoblo/transfer/pull/15)
+- [x] **T-22** Lese-Tools `search`, `list`, `list_groups`, `get` (byte-genau, `truncated`), Annotationen `readOnlyHint`, deutsche Tool-Beschreibungen mit Klartext-Hinweis. [#15](https://github.com/daknoblo/transfer/pull/15)
+- [x] **T-23** Audit-Log ohne Inhalte (siehe Sicherheit), JSON-Log wie das übrige Logging. [#15](https://github.com/daknoblo/transfer/pull/15)
+- [x] **T-24** Tests: Auth (fehlend/falsch/richtig), Limits, Rate-Limit, Byte-Treue (Tabs, CRLF, BOM), abgelaufene Einträge → nicht auffindbar, nichts davon im Log; Integrationstest mit go-sdk-Client gegen den Listener. [#15](https://github.com/daknoblo/transfer/pull/15)
 
 **Epic 2 – MCP Schreiben (MVP)**
 
-- [ ] **T-30** Tool `create` (`title`, `content`, `type` `text`/`code`/`markdown`, `language`, `group`, `expires`): gleiche Prüfungen wie die Web-API (Titel 1024 Byte, Text höchstens `TRANSFER_MCP_MAX_BYTES`, Sanitizing, Gruppe muss existieren, `expires` RFC 3339 oder relativ, Standard nie); mit `TRANSFER_MCP_READONLY=1` nicht registriert.
-- [ ] **T-31** Tests: unbekannte Gruppe, ungültiger Ablauf, zu großer Inhalt, Round-Trip `create` → `get` byte-genau, `READONLY` blendet das Tool aus, Audit-Eintrag ohne Titel.
+- [x] **T-30** Tool `create` (`title`, `content`, `type` `text`/`code`/`markdown`, `language`, `group`, `expires`): gleiche Prüfungen wie die Web-API (Titel 1024 Byte, Text höchstens `TRANSFER_MCP_MAX_BYTES`, Sanitizing, Gruppe muss existieren, `expires` RFC 3339 oder relativ, Standard nie); mit `TRANSFER_MCP_READONLY=1` nicht registriert. [#15](https://github.com/daknoblo/transfer/pull/15)
+- [x] **T-31** Tests: unbekannte Gruppe, ungültiger Ablauf, zu großer Inhalt, Round-Trip `create` → `get` byte-genau, `READONLY` blendet das Tool aus, Audit-Eintrag ohne Titel. [#15](https://github.com/daknoblo/transfer/pull/15)
 
 **Epic 3 – Datei-Upload für Agenten (MVP)**
 
-- [ ] **T-40** Einstellung „Maximale Dateigröße für Agenten-Uploads“ in der Web-Oberfläche (Standard 100 MiB, Obergrenze `TRANSFER_MAX_FILE_SIZE`, Anzeige in MB/MiB), im Einstellungs-Speicher; Lesezugriff für den MCP-Teil.
-- [ ] **T-41** Upload-Tickets im Server (`internal/web` oder `internal/agent`): Erzeugen, Hash im Speicher, TTL (`TRANSFER_UPLOAD_TOKEN_TTL`, Standard 30 min), einmalig, Bindung an Name/Größe/Gruppe/Ablauf, Drosselung bei Fehlversuchen; Endpunkte `init`/`status`/`chunk`/`complete` unter `/api/agent/uploads/…` auf Basis von `AddFile`/`Upload`/`Complete`.
-- [ ] **T-42** Tool `prepare_upload`: prüft Dateiname (ohne Pfad, ≤ 1024 Byte), Größe gegen T-40 und Gruppe; liefert Ticket, Ablaufzeit, Befehl für `transfer-cli` und curl-Fallback; Fehler mit klaren deutschen Meldungen (Limit, Gruppe unbekannt, `TRANSFER_PUBLIC_URL` fehlt).
-- [ ] **T-43** `cmd/transfer-cli` (nur Standardbibliothek): `transfer-cli upload <datei> --url … --token …`; Cloudflare-Zugang aus Umgebung `TRANSFER_CF_CLIENT_ID`/`TRANSFER_CF_CLIENT_SECRET` (als `CF-Access-Client-Id`/`-Secret`); prüft Name/Größe, 50-MiB-Chunks, Fortschritt, Wiederaufnahme über `status`, klare Exit-Codes; Secrets nie in Ausgaben.
-- [ ] **T-44** curl-Fallback in `prepare_upload`: fertige Befehlsfolge (`dd`/`curl`) mit den Offsets für die konkrete Größe, ohne installierte CLI lauffähig auf macOS; Test gegen Testserver.
-- [ ] **T-45** Aufräumen: Agenten-Uploads, deren Ticket abgelaufen ist, ohne `complete` werden samt Eintrag gelöscht; Audit ohne Dateinamen.
-- [ ] **T-46** Tests: Limit überschritten, unbekannte Gruppe, Ticket falsch/abgelaufen/wiederverwendet, Größe weicht ab, Wiederaufnahme nach Abbruch, 100 MiB in zwei Chunks, Ticket nie im Log, Integrationstest `transfer-cli` gegen Testserver.
-- [ ] **T-47** *(optional)* Download: `prepare_download`, `GET /api/agent/downloads`, `transfer-cli download`; gleiches Limit.
+- [x] **T-40** Einstellung „Maximale Dateigröße für Agenten-Uploads“ in der Web-Oberfläche (Standard 100 MiB, Obergrenze `TRANSFER_MAX_FILE_SIZE`, Anzeige in MB/MiB), im Einstellungs-Speicher; Lesezugriff für den MCP-Teil. [#15](https://github.com/daknoblo/transfer/pull/15)
+- [x] **T-41** Upload-Tickets im Server (`internal/web` oder `internal/agent`): Erzeugen, Hash im Speicher, TTL (`TRANSFER_UPLOAD_TOKEN_TTL`, Standard 30 min), einmalig, Bindung an Name/Größe/Gruppe/Ablauf, Drosselung bei Fehlversuchen; Endpunkte `init`/`status`/`chunk`/`complete` unter `/api/agent/uploads/…` auf Basis von `AddFile`/`Upload`/`Complete`. [#15](https://github.com/daknoblo/transfer/pull/15)
+- [x] **T-42** Tool `prepare_upload`: prüft Dateiname (ohne Pfad, ≤ 1024 Byte), Größe gegen T-40 und Gruppe; liefert Ticket, Ablaufzeit, Befehl für `transfer-cli` und curl-Fallback; Fehler mit klaren deutschen Meldungen (Limit, Gruppe unbekannt, `TRANSFER_PUBLIC_URL` fehlt). [#15](https://github.com/daknoblo/transfer/pull/15)
+- [x] **T-43** `cmd/transfer-cli` (nur Standardbibliothek): `transfer-cli upload <datei> --url … --token …`; Cloudflare-Zugang aus Umgebung `TRANSFER_CF_CLIENT_ID`/`TRANSFER_CF_CLIENT_SECRET` (als `CF-Access-Client-Id`/`-Secret`); prüft Name/Größe, 50-MiB-Chunks, Fortschritt, Wiederaufnahme über `status`, klare Exit-Codes; Secrets nie in Ausgaben. [#15](https://github.com/daknoblo/transfer/pull/15)
+- [x] **T-44** curl-Fallback in `prepare_upload`: fertige Befehlsfolge (`dd`/`curl`) mit den Offsets für die konkrete Größe, ohne installierte CLI lauffähig auf macOS; Test gegen Testserver. [#15](https://github.com/daknoblo/transfer/pull/15)
+- [x] **T-45** Aufräumen: Agenten-Uploads, deren Ticket abgelaufen ist, ohne `complete` werden samt Eintrag gelöscht; Audit ohne Dateinamen. [#15](https://github.com/daknoblo/transfer/pull/15)
+- [x] **T-46** Tests: Limit überschritten, unbekannte Gruppe, Ticket falsch/abgelaufen/wiederverwendet, Größe weicht ab, Wiederaufnahme nach Abbruch, 100 MiB in zwei Chunks, Ticket nie im Log, Integrationstest `transfer-cli` gegen Testserver. [#15](https://github.com/daknoblo/transfer/pull/15)
+- [ ] **T-47** *(optional, nicht umgesetzt)* Download: `prepare_download`, `GET /api/agent/downloads`, `transfer-cli download`; gleiches Limit.
 - [ ] **T-48** `transfer-cli` als Release-Asset (darwin arm64/amd64, linux amd64/arm64, Prüfsummen) im Release-Workflow; **setzt T-82 voraus** (heute keine GitHub-Releases). Bis dahin: `go build ./cmd/transfer-cli` oder curl-Fallback.
 
 **Epic 4 – Gateway, Doku, Client**
 
-- [ ] **T-50** Compose-Beispiel: `TRANSFER_MCP_TOKEN` und `TRANSFER_PUBLIC_URL` in `environment`, Port 8102 bewusst nicht veröffentlicht; `.env`-Hinweis.
-- [ ] **T-51** *(Owner)* Backend im Gateway eintragen (Admin-Oberfläche): Namensraum `transfer`, URL `http://transfer:8102/mcp`, internes Token = `TRANSFER_MCP_TOKEN`.
-- [ ] **T-52** Gateway-Limits prüfen: Body 1 MiB und 30 s genügen für alle Tools (keine Dateiinhalte); nichts anheben.
-- [ ] **T-53** `docs/mcp.md` und README-Abschnitt (Deutsch): Tools, Konfiguration, Sicherheitsmodell inkl. Klartext im Modell-Kontext und Reichweite des Service-Tokens, Client-Beispiel für `~/.copilot/mcp-config.json` (Gateway mit den drei Headern, Tools heißen `transfer_…`), Umgebung für `transfer-cli`, Upload-Ablauf.
-- [ ] **T-54** Ende-zu-Ende-Test: Agent-Fluss über Stub-Gateway (suchen, lesen, anlegen, `prepare_upload` → CLI → Eintrag in Gruppe) im CI.
+- [x] **T-50** Compose-Beispiel: `TRANSFER_MCP_TOKEN` und `TRANSFER_PUBLIC_URL` in `environment`, Port 8102 bewusst nicht veröffentlicht; `.env`-Hinweis. [#15](https://github.com/daknoblo/transfer/pull/15)
+- [ ] **T-51** *(Owner, Anleitung in `docs/mcp.md`)* Backend im Gateway eintragen (Admin-Oberfläche): Namensraum `transfer`, URL `http://transfer:8102/mcp`, internes Token = `TRANSFER_MCP_TOKEN`.
+- [x] **T-52** Gateway-Limits prüfen: Body 1 MiB und 30 s genügen für alle Tools (keine Dateiinhalte); nichts anheben. [#15](https://github.com/daknoblo/transfer/pull/15)
+- [x] **T-53** `docs/mcp.md` und README-Abschnitt (Deutsch): Tools, Konfiguration, Sicherheitsmodell inkl. Klartext im Modell-Kontext und Reichweite des Service-Tokens, Client-Beispiel für `~/.copilot/mcp-config.json` (Gateway mit den drei Headern, Tools heißen `transfer_…`), Umgebung für `transfer-cli`, Upload-Ablauf. [#15](https://github.com/daknoblo/transfer/pull/15)
+- [x] **T-54** Ende-zu-Ende-Test: Agent-Fluss über Stub-Gateway (suchen, lesen, anlegen, `prepare_upload` → CLI → Eintrag in Gruppe) im CI. [#15](https://github.com/daknoblo/transfer/pull/15)
 
 #### Owner-Schritte (außerhalb des Repos)
 
