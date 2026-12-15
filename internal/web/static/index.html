@@ -51,7 +51,7 @@
       <form id="create-form" class="card composer">
         <div class="title-row">
           <label for="title">Titel <span class="muted">(optional)</span></label>
-          <div class="title-input"><input id="title" maxlength="256" placeholder="Worum geht es?"><button id="title-regenerate" class="secondary" type="button" title="Titel aus dem Inhalt neu erzeugen">Neu erzeugen</button><a id="ai-setup" class="ai-setup" href="/einstellungen#ki" target="_blank" rel="noopener" title="Öffnet die KI-Einstellungen in einem neuen Tab" hidden>KI einrichten</a></div>
+          <div class="title-input"><input id="title" maxlength="256" placeholder="Worum geht es?"><button id="title-regenerate" class="secondary" type="button" title="Titel aus dem Inhalt neu erzeugen">Neu erzeugen</button></div>
           <button id="import-source" class="secondary" type="button">Textdatei einlesen</button><input id="source-file" type="file" hidden>
           <span id="title-status" class="field-help" role="status" aria-live="polite"></span>
         </div>
@@ -79,7 +79,7 @@
           <p class="field-help">Fett, Kursiv, Überschriften, Listen, Links und Tabellen bleiben erhalten. Unsichere Inhalte und eingebettete Medien werden entfernt.</p>
         </div>
         <div class="attachments"><h2>Dateien <span class="muted">(optional)</span></h2><label class="dropzone" id="new-dropzone"><strong>Dateien hierher ziehen</strong><span>oder zum Auswählen klicken · mehrere Dateien möglich</span><span class="muted file-limit"></span><input id="new-file-input" type="file" multiple></label><div id="queued-files" class="file-list"></div></div>
-        <div class="form-footer"><label>Ablaufdatum <span class="muted">(optional)</span><input id="expires" type="datetime-local"><span class="field-help">Leer lassen = nie löschen · lokale Zeitzone</span></label><button id="save" class="primary" type="submit">Verschlüsselt speichern</button></div>
+        <div class="form-footer"><label>Ablaufdatum <span class="muted">(optional)</span><input id="expires" type="datetime-local"><span class="field-help">Leer lassen = nie löschen · lokale Zeitzone</span></label><button id="save" class="primary" type="submit">Speichern</button></div>
       </form>
     </section>
 

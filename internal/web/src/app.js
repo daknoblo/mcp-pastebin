@@ -79,8 +79,6 @@ async function openNew() {
   await refreshGroups();
   fillGroupSelect($("group"), currentGroup(), "Ohne Gruppe");
   $("title").focus();
-  // A missing AI setup is pointed out next to "Neu erzeugen"; a failing lookup stays silent.
-  api("/api/settings/ai").then(ai => { $("ai-setup").hidden = ai.ready; }).catch(() => {});
 }
 async function route() {
   const params = new URLSearchParams(location.search);

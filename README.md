@@ -132,8 +132,8 @@ proxy body limits/timeouts, optional passphrase-file permissions, updates and ba
 
 ## KI-Titel
 
-Die KI-Einstellungen stehen oben auf der Einstellungsseite (Zahnrad „Einstellungen“, Abschnitt „KI“);
-im Formular „Neuer Eintrag“ führt „KI einrichten“ dorthin, solange keine KI bereit ist. Es gibt zwei Modi:
+Die KI-Einstellungen stehen oben auf der Einstellungsseite (Zahnrad „Einstellungen“, Abschnitt „KI“).
+Es gibt zwei Modi:
 
 **Foundry-Modus (Service Principal, wie ai-ui).** Gesetzt wird `AZURE_RESOURCE_ID` plus
 `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` und `AZURE_CLIENT_SECRET` (optional `AZURE_ENDPOINT`, `…/openai/v1`,

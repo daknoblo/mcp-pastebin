@@ -23,7 +23,7 @@ test("code import, raw output, clipboard and multi-delete preserve the source", 
   const source = "\ufeffpackage main\r\n\r\nfunc main() {\r\n\tprintln(\"genau so\")  \r\n}\n";
   await page.locator("#source-file").setInputFiles({ name: "original.go", mimeType: "text/plain", buffer: Buffer.from(source) });
   await expect(page.locator("#notice")).toContainText("ohne Änderungen");
-  await page.getByRole("button", { name: "Verschlüsselt speichern" }).click();
+  await page.getByRole("button", { name: "Speichern" }).click();
   await expect(page.locator("#detail-title")).toHaveText("Code Byte Test");
   const id = page.url().split("/").pop();
   const raw = await request.get(`/raw/${id}`);
@@ -50,7 +50,7 @@ test("Markdown is rendered server-side and formatted clipboard contains HTML and
   await page.goto("/?neu");
   await page.getByRole("combobox", { name: "Format", exact: true }).selectOption("markdown");
   await page.locator("#source-file").setInputFiles({ name: "note.md", mimeType: "text/plain", buffer: Buffer.from("# Hallo\n\n**Fett** und ~~weg~~\n\n```go\npackage main\n```\n\n<script>alert('unsafe')</script>") });
-  await page.getByRole("button", { name: "Verschlüsselt speichern" }).click();
+  await page.getByRole("button", { name: "Speichern" }).click();
   await expect(page.locator("#rendered h1")).toHaveText("Hallo");
   await expect(page.locator("#rendered del")).toHaveText("weg");
   await expect(page.locator("#rendered script")).toHaveCount(0);
@@ -77,7 +77,7 @@ test("rich paste is sanitized and both rich/plain copy modes work", async ({ pag
   });
   await expect(page.locator("#rich-editor strong")).toHaveText("Welt");
   await expect(page.locator("#rich-editor img, #rich-editor script")).toHaveCount(0);
-  await page.getByRole("button", { name: "Verschlüsselt speichern" }).click();
+  await page.getByRole("button", { name: "Speichern" }).click();
   await expect(page.locator("#rendered strong")).toHaveText("Welt");
   const id = page.url().split("/").pop();
   const entry = await (await request.get(`/api/entries/${id}`)).json();
@@ -97,7 +97,7 @@ test("rich paste is sanitized and both rich/plain copy modes work", async ({ pag
   const plain = "\tReiner Text  \r\n\r\n";
   await page.locator("#source-file").setInputFiles({ name: "plain.txt", mimeType: "text/plain", buffer: Buffer.from(plain) });
   await expect(page.locator("#notice")).toContainText("ohne Änderungen");
-  await page.getByRole("button", { name: "Verschlüsselt speichern" }).click();
+  await page.getByRole("button", { name: "Speichern" }).click();
   await expect(page.locator("#detail-type")).toHaveText("Reiner Text");
   await page.getByRole("button", { name: "Text kopieren", exact: true }).click();
   await expect(page.locator("#notice")).toContainText("unverändert kopiert");
@@ -112,7 +112,7 @@ test("multiple files upload, download and resume an interrupted browser session"
     { name: "eins.txt", mimeType: "text/plain", buffer: Buffer.from("eins\r\n") },
     { name: "zwei.html", mimeType: "text/html", buffer: Buffer.from("<b>zwei</b>") },
   ]);
-  await page.getByRole("button", { name: "Verschlüsselt speichern" }).click();
+  await page.getByRole("button", { name: "Speichern" }).click();
   await expect(page.locator("#notice")).toContainText("Alle Dateien", { timeout: 15000 });
   await expect(page.locator("#detail-files .file-row")).toHaveCount(2);
   const id = page.url().split("/").pop();
@@ -243,7 +243,7 @@ test("groups: settings CRUD, tabs filter with search, URL state and deletion wit
   await page.getByLabel("Titel (optional)").fill("Tabtest Delta");
   await page.getByRole("combobox", { name: "Format", exact: true }).selectOption("text");
   await pasteIntoEditor(page, "Delta Inhalt");
-  await page.getByRole("button", { name: "Verschlüsselt speichern" }).click();
+  await page.getByRole("button", { name: "Speichern" }).click();
   await expect(page.locator("#detail-title")).toHaveText("Tabtest Delta");
   await expect(page.locator("#detail-group")).toHaveValue(family);
   await page.locator("#detail-group").selectOption(work);
@@ -431,30 +431,11 @@ test("inline group on mobile: the + tab stays reachable and the page does not sc
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 
-test("AI setup is easy to find: settings link with text, section navigation and a hint in the new-entry form", async ({ page, request }) => {
+test("AI setup is easy to find: settings link with text and section navigation", async ({ page }) => {
   await page.goto("/");
   const link = page.getByRole("link", { name: "Einstellungen" });
   await expect(link).toBeVisible();
   await expect(link).toContainText("Einstellungen");
-  await page.getByRole("button", { name: "+ Neuer Eintrag" }).click();
-  const hint = page.getByRole("link", { name: "KI einrichten" });
-  await expect(hint).toBeVisible();
-  await expect(hint).toHaveAttribute("href", "/einstellungen#ki");
-  await expect(hint).toHaveAttribute("target", "_blank");
-  const popup = page.waitForEvent("popup");
-  await hint.click();
-  const settings = await popup;
-  await expect(settings.getByRole("heading", { name: "KI-Titelvorschläge" })).toBeInViewport();
-  await settings.close();
-
-  await api(request, "PUT", "/api/settings/ai", { enabled: true, provider: "openai", endpoint: "http://127.0.0.1:1/v1", model: "m" });
-  try {
-    await page.goto("/?neu");
-    await expect(page.locator("#title")).toBeFocused();
-    await expect(hint).toBeHidden();
-  } finally {
-    await api(request, "PUT", "/api/settings/ai", { enabled: false, provider: "openai", endpoint: "", model: "" });
-  }
 
   await page.goto("/einstellungen");
   const nav = page.getByRole("navigation", { name: "Abschnitte der Einstellungen" });
@@ -508,7 +489,7 @@ test("AI title: paste, import and typing propose a title; user titles are never 
     await page.getByRole("combobox", { name: "Format", exact: true }).selectOption("text");
     await page.locator("#source-file").setInputFiles({ name: "notiz.txt", mimeType: "text/plain", buffer: Buffer.from("Inhalt der Datei") });
     await expect(page.locator("#title")).toHaveValue("Mock-Titel zur Eingabe");
-    await page.getByRole("button", { name: "Verschlüsselt speichern" }).click();
+    await page.getByRole("button", { name: "Speichern" }).click();
     await expect(page.locator("#detail-title")).toHaveText("Mock-Titel zur Eingabe");
   } finally {
     await mock.close();
@@ -525,7 +506,7 @@ test("AI title falls back silently to the first meaningful line when the endpoin
     await expect(page.locator("#title")).toHaveValue("Wochenplanung Backup");
     await expect(page.locator("#title-status")).toContainText("aus dem Inhalt abgeleitet");
     await expect(page.locator("#notice")).toBeHidden();
-    await page.getByRole("button", { name: "Verschlüsselt speichern" }).click();
+    await page.getByRole("button", { name: "Speichern" }).click();
     await expect(page.locator("#detail-title")).toHaveText("Wochenplanung Backup");
   } finally {
     await mock.close();

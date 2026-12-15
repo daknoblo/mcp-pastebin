@@ -133,7 +133,6 @@ p { margin: 0 0 12px; }
 .title-input { grid-area: input; display: flex; gap: 8px; align-items: center; }
 .title-input input { margin-top: 6px; }
 .title-input button { margin-top: 6px; flex: none; }
-.ai-setup { flex: none; margin-top: 6px; font-size: 12px; font-weight: 600; white-space: nowrap; }
 #import-source { grid-area: import; margin-top: 6px; }
 #title-status { grid-area: status; min-height: 18px; }
 .option-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 16px 24px; margin-top: 16px; }
