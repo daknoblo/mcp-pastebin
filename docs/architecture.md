@@ -18,10 +18,38 @@ templ/Tailwind generation; the only JavaScript build is the committed
 CodeMirror/DOMPurify bundle. All dependencies run locally, without a CDN.
 
 SQLite stores only a random entry ID and an encrypted JSON payload. Every
-payload contains title, type, raw content, language, timestamps, expiry and
+payload contains title, type, raw content, language, group, timestamps, expiry and
 attachment metadata. Metadata is decrypted at startup into a process-local map.
 Search examines that map, using visible text for rich HTML. Sort/list responses
 project summaries rather than returning all source contents.
+
+Groups are separate encrypted rows (`groups` table; name and creation time,
+AAD `group:<id>`); an entry only stores its `group_id`. Application settings such
+as the AI endpoint, including its API key, are encrypted rows in a `settings`
+table (AAD `setting:<name>`) under the same vault key. Both tables are created
+on startup; databases from earlier versions need no data migration: entries
+without `group_id` simply belong to “Ohne Gruppe”, and a `group_id` whose group
+no longer exists is treated the same way. Deleting a group rewrites its entries
+and removes the group in one SQLite transaction, so entries are never lost.
+
+## Optional AI titles
+
+Title proposals are made server-side only (CSP keeps the browser on `'self'`).
+The settings page stores provider (`openai` = OpenAI-compatible chat
+completions with `Authorization: Bearer`, `azure` = Azure OpenAI deployment with
+`api-key` and an API version, `foundry` = Azure AI Foundry `/openai/v1` with
+`api-key`), endpoint URL, model/deployment and API key. The key is encrypted and
+never sent back to the browser; it is reused only if provider and endpoint are
+unchanged, and redirects are refused so it cannot be forwarded to another host.
+The endpoint is chosen by the owner, so loopback and private networks (local
+model servers) are allowed, but link-local, unspecified and multicast targets
+(e.g. cloud metadata at 169.254.169.254) are refused at connect time.
+A request sends a system prompt plus at most the first 4,000 characters of the
+content, has a 10-second timeout and at most two run concurrently. Content is
+never logged. When no endpoint is configured, it is busy, times out or fails, a
+local heuristic (first meaningful line or Markdown heading, at most 60
+characters) is used without an error. Because content leaves the server, the
+feature is off until configured and enabled.
 
 Each attachment is a directory named by a random 128-bit hexadecimal ID;
 encrypted upload chunks are numbered inside it. Original filenames never

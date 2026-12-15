@@ -1,6 +1,6 @@
 # Backlog – transfer
 
-Stand: 2026-12-15 · Status: MVP und Betriebsgrundlage fertig, Epic „Organisation & Komfort“ in Arbeit, Epic „transfer über MCP“ mit Owner abgestimmt (Runde 2, Start nach dem Gruppen-PR), zwei kleine Rückfragen offen
+Stand: 2026-12-15 · Status: MVP und Betriebsgrundlage fertig, Epic „Organisation & Komfort“ umgesetzt (PR #13), Epic „transfer über MCP“ mit Owner abgestimmt (Runde 2, Start nach dem Gruppen-PR), zwei kleine Rückfragen offen
 
 ## Ziel
 
@@ -71,12 +71,12 @@ Cloudflare (Access) und Traefik.
 - [x] **T-06** Go 1.27.5 und `golang.org/x/net` 0.64.0 (GO-2026-7052). [#11](https://github.com/daknoblo/transfer/pull/11)
 - [x] **T-07** Dieses Backlog angelegt, inkl. Vorschlag für das MCP-Epic. [#12](https://github.com/daknoblo/transfer/pull/12)
 
-### Epic „Organisation & Komfort“ (in Arbeit, [#13](https://github.com/daknoblo/transfer/pull/13))
+### Epic „Organisation & Komfort“ (fertig, [#13](https://github.com/daknoblo/transfer/pull/13))
 
-- [ ] **T-10** *(in Arbeit)* Gruppen: in den Einstellungen anlegen, umbenennen, löschen; Tabs zwischen Suche und Liste zum Filtern; Gruppe je Eintrag wählbar.
-- [ ] **T-11** *(in Arbeit)* KI: Endpunkt in den Einstellungen (wie waim/enhancer/forecast-tool) und KI-generierter Titel beim Einfügen.
-- [ ] **T-12** *(in Arbeit)* Formular-Layout: Sprache/Format unter dem Titel, „Textdatei einlesen“ neben dem Titel.
-- [ ] **T-13** *(in Arbeit)* Version im Footer.
+- [x] **T-10** Gruppen: in den Einstellungen anlegen, umbenennen, löschen; Tabs zwischen Suche und Liste zum Filtern; Gruppe je Eintrag wählbar. [#13](https://github.com/daknoblo/transfer/pull/13)
+- [x] **T-11** KI: Endpunkt in den Einstellungen (wie waim/enhancer/forecast-tool) und KI-generierter Titel beim Einfügen. [#13](https://github.com/daknoblo/transfer/pull/13)
+- [x] **T-12** Formular-Layout: Sprache/Format unter dem Titel, „Textdatei einlesen“ neben dem Titel. [#13](https://github.com/daknoblo/transfer/pull/13)
+- [x] **T-13** Version im Footer. [#13](https://github.com/daknoblo/transfer/pull/13)
 
 ### Epic „transfer über MCP“ (entschieden, Start nach dem Gruppen-PR)
 

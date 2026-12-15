@@ -34,7 +34,7 @@ function guess(source) {
   return "";
 }
 
-export function createEditor(parent, hint) {
+export function createEditor(parent, hint, hooks = {}) {
   let raw = "", pasted = null, filename = "", choice = "auto", generation = 0;
   const language = new Compartment();
   const colors = HighlightStyle.define([
@@ -72,6 +72,7 @@ export function createEditor(parent, hint) {
           });
           raw = applySourceChanges(raw, changes, pasted);
           pasted = null;
+          hooks.onChange?.();
         }),
         EditorView.domEventHandlers({
           paste(event) {
@@ -80,6 +81,7 @@ export function createEditor(parent, hint) {
             event.preventDefault();
             pasted = text;
             view.dispatch(view.state.replaceSelection(normalizeLines(text)));
+            hooks.onPaste?.();
             return true;
           },
         }),

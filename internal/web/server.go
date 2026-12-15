@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/daknoblo/transfer/internal/ai"
 	"github.com/daknoblo/transfer/internal/config"
 	"github.com/daknoblo/transfer/internal/render"
 	"github.com/daknoblo/transfer/internal/store"
@@ -34,6 +35,7 @@ type Server struct {
 	renderer *render.Renderer
 	log      *slog.Logger
 	index    *template.Template
+	ai       *ai.Client
 }
 
 func New(s *store.Store, cfg config.Config, log *slog.Logger) (http.Handler, error) {
@@ -41,7 +43,7 @@ func New(s *store.Store, cfg config.Config, log *slog.Logger) (http.Handler, err
 	if err != nil {
 		return nil, err
 	}
-	srv := &Server{store: s, config: cfg, renderer: render.New(), log: log, index: index}
+	srv := &Server{store: s, config: cfg, renderer: render.New(), log: log, index: index, ai: ai.NewClient()}
 	mux := http.NewServeMux()
 	static, err := fs.Sub(assets, "static")
 	if err != nil {
@@ -53,17 +55,28 @@ func New(s *store.Store, cfg config.Config, log *slog.Logger) (http.Handler, err
 	mux.HandleFunc("GET /api/entries", srv.list)
 	mux.HandleFunc("POST /api/entries", srv.create)
 	mux.HandleFunc("POST /api/entries/delete", srv.delete)
+	mux.HandleFunc("POST /api/entries/move", srv.move)
 	mux.HandleFunc("GET /api/entries/{id}", srv.get)
+	mux.HandleFunc("PATCH /api/entries/{id}", srv.update)
 	mux.HandleFunc("DELETE /api/entries/{id}", srv.deleteOne)
 	mux.HandleFunc("POST /api/entries/{id}/files", srv.addFile)
 	mux.HandleFunc("PUT /api/entries/{id}/files/{file}", srv.upload)
 	mux.HandleFunc("POST /api/entries/{id}/files/{file}/complete", srv.complete)
 	mux.HandleFunc("DELETE /api/entries/{id}/files/{file}", srv.removeFile)
 	mux.HandleFunc("GET /api/entries/{id}/files/{file}/download", srv.downloadFile)
+	mux.HandleFunc("GET /api/groups", srv.listGroups)
+	mux.HandleFunc("POST /api/groups", srv.createGroup)
+	mux.HandleFunc("PATCH /api/groups/{id}", srv.renameGroup)
+	mux.HandleFunc("DELETE /api/groups/{id}", srv.deleteGroup)
+	mux.HandleFunc("GET /api/settings/ai", srv.getAI)
+	mux.HandleFunc("PUT /api/settings/ai", srv.putAI)
+	mux.HandleFunc("POST /api/settings/ai/test", srv.testAI)
+	mux.HandleFunc("POST /api/title", srv.title)
 	mux.HandleFunc("GET /raw/{id}", srv.raw)
 	mux.HandleFunc("GET /download/{id}", srv.download)
 	mux.HandleFunc("GET /{$}", srv.page)
 	mux.HandleFunc("GET /entry/{id}", srv.page)
+	mux.HandleFunc("GET /einstellungen", srv.page)
 	return srv.middleware(mux), nil
 }
 
@@ -115,7 +128,7 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 	// CodeMirror adds nonce-bearing style elements and uses style attributes for
 	// cursor/scroll geometry. Scripts remain external and same-origin only.
 	w.Header().Set("Content-Security-Policy", fmt.Sprintf("default-src 'none'; script-src 'self'; style-src 'self' 'nonce-%s'; style-src-attr 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'", nonce))
-	if err := s.index.Execute(w, struct{ Nonce, Version string }{nonce, version.Version}); err != nil {
+	if err := s.index.Execute(w, struct{ Nonce, Version string }{nonce, version.Display()}); err != nil {
 		s.log.Error("Oberfläche schreiben", "error", err)
 	}
 }
@@ -174,6 +187,7 @@ func (s *Server) settings(w http.ResponseWriter, _ *http.Request) {
 		"chunk_size":    config.ChunkSize,
 		"max_content":   config.MaxContentSize,
 		"version":       version.Version,
+		"version_label": version.Display(),
 	})
 }
 
@@ -181,6 +195,7 @@ type summary struct {
 	ID      string       `json:"id"`
 	Title   string       `json:"title"`
 	Type    string       `json:"type"`
+	GroupID string       `json:"group_id"`
 	Created time.Time    `json:"created"`
 	Expires *time.Time   `json:"expires,omitempty"`
 	Size    int64        `json:"size"`
@@ -193,17 +208,24 @@ func (s *Server) list(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, 400, "Suchbegriff ist zu lang", nil)
 		return
 	}
-	entries := s.store.List(q.Get("q"), q.Get("sort"), q.Get("order") != "asc", time.Now())
+	group := q.Get("group")
+	if group != store.GroupAll && group != store.GroupNone && !store.ValidID(group) {
+		s.fail(w, r, 400, "Ungültige Gruppe", nil)
+		return
+	}
+	now := time.Now()
+	entries := s.store.ListGroup(group, q.Get("q"), q.Get("sort"), q.Get("order") != "asc", now)
 	out := make([]summary, 0, len(entries))
 	for _, e := range entries {
-		out = append(out, summary{e.ID, e.Title, e.Type, e.Created, e.Expires, e.Size(), e.Files})
+		out = append(out, summary{e.ID, e.Title, e.Type, e.GroupID, e.Created, e.Expires, e.Size(), e.Files})
 	}
+	groups, ungrouped, total := s.store.Groups(now)
 	used, err := s.store.DiskUsage()
 	if err != nil {
 		s.storeError(w, r, err)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"entries": out, "disk_usage": used})
+	writeJSON(w, 200, map[string]any{"entries": out, "disk_usage": used, "groups": groups, "ungrouped": ungrouped, "total": total})
 }
 
 func (s *Server) create(w http.ResponseWriter, r *http.Request) {
@@ -212,6 +234,7 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request) {
 		Type     string     `json:"type"`
 		Content  string     `json:"content"`
 		Language string     `json:"language"`
+		GroupID  string     `json:"group_id"`
 		Expires  *time.Time `json:"expires"`
 	}
 	if !s.decode(w, r, &input) {
@@ -224,7 +247,7 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request) {
 	if input.Type == "rich" {
 		input.Content = s.renderer.Sanitize(input.Content)
 	}
-	e, err := s.store.Create(store.Entry{Title: input.Title, Type: input.Type, Content: input.Content, Language: input.Language, Expires: input.Expires}, time.Now())
+	e, err := s.store.Create(store.Entry{Title: input.Title, Type: input.Type, Content: input.Content, Language: input.Language, GroupID: input.GroupID, Expires: input.Expires}, time.Now())
 	if err != nil {
 		s.storeError(w, r, err)
 		return

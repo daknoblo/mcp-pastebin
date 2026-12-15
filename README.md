@@ -37,6 +37,20 @@ designed for Docker behind an **HTTPS reverse proxy and Cloudflare Access**.
   reads and by the background deletion job.
 - Search over titles, text contents and filenames; sort by creation, expiry,
   size or type; single/bulk deletion and actual on-disk storage usage.
+- **Groups**: create, rename and delete groups on the settings page (gear icon
+  in the header). The overview shows them as tabs next to “Alle” and “Ohne
+  Gruppe”; the active tab is part of the URL (`?gruppe=…`), and search, sorting
+  and the entry counter work within it. Entries are assigned when created, in
+  the detail view or in bulk (“In Gruppe verschieben”). Deleting a group never
+  deletes entries; they move to “Ohne Gruppe”. Group names are encrypted.
+- **AI title suggestions** (optional): paste text or read a text file and
+  transfer proposes a short German title. Configure an OpenAI-compatible, Azure
+  OpenAI or Azure AI Foundry endpoint on the settings page (API key stored
+  encrypted, never shown again, with a connection test). Only the server calls
+  the endpoint, with the first ~4,000 characters and a 10-second timeout. Without
+  AI or on any error a local heuristic (first meaningful line) is used silently.
+  A title you typed yourself is never overwritten.
+- The footer shows the build version (`vX.Y.Z`, or channel and short commit).
 - Embedded, self-hosted JS/CSS, no CDN or external runtime services.
   Strict script CSP, same-origin mutation protection, security headers,
   validated random IDs and a distroless Docker image with a non-root app.
@@ -138,7 +152,9 @@ permission commands.
 
 This is a personal MVP, not a multi-user file service. There are no users,
 public shares, file previews, editing of saved text entries or automatic
-passphrase rotation. Search decrypts metadata into process memory at startup;
+passphrase rotation. If you enable AI titles, the first ~4,000 characters of new
+text are sent to the endpoint you configured; leave it disabled for content that
+must not leave your server. Search decrypts metadata into process memory at startup;
 the expected collection is small. Rich text intentionally excludes scripts,
 inline styling and embedded media; pasted images are removed and remote image
 loading is blocked by CSP. Deletion is not secure
