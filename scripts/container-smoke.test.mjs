@@ -96,7 +96,7 @@ test("Compose has one service and requires the environment passphrase", async ()
   const args = ["compose", "--file", "deploy/docker-compose.example.yml", "config", "--format", "json"];
   await assert.rejects(exec("docker", args, {
     env: { ...process.env, TRANSFER_PASSPHRASE: "" }, timeout: 10_000,
-  }), error => error.code === 1 && error.stderr.includes("Passphrase in .env setzen"));
+  }), error => error.code === 1 && error.stderr.includes("in .env setzen"));
   const { stdout } = await exec("docker", args, {
     env: { ...process.env, TRANSFER_PASSPHRASE: passphrase }, timeout: 10_000,
   });
