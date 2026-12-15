@@ -22,6 +22,7 @@ import (
 	"github.com/daknoblo/transfer/internal/agent"
 	"github.com/daknoblo/transfer/internal/ai"
 	"github.com/daknoblo/transfer/internal/config"
+	"github.com/daknoblo/transfer/internal/detect"
 	"github.com/daknoblo/transfer/internal/foundry"
 	"github.com/daknoblo/transfer/internal/render"
 	"github.com/daknoblo/transfer/internal/store"
@@ -94,6 +95,7 @@ func New(s *store.Store, cfg config.Config, log *slog.Logger, opts ...Option) (h
 	mux.HandleFunc("POST /api/entries/move", srv.move)
 	mux.HandleFunc("GET /api/entries/{id}", srv.get)
 	mux.HandleFunc("PATCH /api/entries/{id}", srv.update)
+	mux.HandleFunc("PUT /api/entries/{id}", srv.replace)
 	mux.HandleFunc("DELETE /api/entries/{id}", srv.deleteOne)
 	mux.HandleFunc("POST /api/entries/{id}/files", srv.addFile)
 	mux.HandleFunc("PUT /api/entries/{id}/files/{file}", srv.upload)
@@ -270,31 +272,68 @@ func (s *Server) list(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"entries": out, "disk_usage": used, "groups": groups, "ungrouped": ungrouped, "total": total})
 }
 
-func (s *Server) create(w http.ResponseWriter, r *http.Request) {
-	var input struct {
-		Title    string     `json:"title"`
-		Type     string     `json:"type"`
-		Content  string     `json:"content"`
-		Language string     `json:"language"`
-		GroupID  string     `json:"group_id"`
-		Expires  *time.Time `json:"expires"`
-	}
+type entryInput struct {
+	Title    string     `json:"title"`
+	Type     string     `json:"type"`
+	Content  string     `json:"content"`
+	Language string     `json:"language"`
+	GroupID  string     `json:"group_id"`
+	Expires  *time.Time `json:"expires"`
+}
+
+// entry validates the shared create/replace input and resolves the format
+// "auto" (only the server fallback: the browser normally sends the format it
+// showed as detected). Blank content means an entry that only carries files.
+func (s *Server) entry(w http.ResponseWriter, r *http.Request) (store.Entry, bool) {
+	var input entryInput
 	if !s.decode(w, r, &input) {
-		return
+		return store.Entry{}, false
 	}
 	if len(input.Content) > config.MaxContentSize {
 		s.fail(w, r, 413, "Textinhalt darf maximal 10 MiB groß sein", nil)
-		return
+		return store.Entry{}, false
+	}
+	if input.Type == "auto" {
+		input.Type, input.Language = "files", ""
+		if strings.TrimSpace(input.Content) != "" {
+			found := detect.Detect(input.Content)
+			input.Type = found.Format
+			if found.Format == detect.Code && (input.Language == "" || input.Language == "auto") {
+				input.Language = found.Language
+			}
+		}
 	}
 	if input.Type == "rich" {
 		input.Content = s.renderer.Sanitize(input.Content)
 	}
-	e, err := s.store.Create(store.Entry{Title: input.Title, Type: input.Type, Content: input.Content, Language: input.Language, GroupID: input.GroupID, Expires: input.Expires}, time.Now())
+	return store.Entry{Title: input.Title, Type: input.Type, Content: input.Content, Language: input.Language, GroupID: input.GroupID, Expires: input.Expires}, true
+}
+
+func (s *Server) create(w http.ResponseWriter, r *http.Request) {
+	in, ok := s.entry(w, r)
+	if !ok {
+		return
+	}
+	e, err := s.store.Create(in, time.Now())
 	if err != nil {
 		s.storeError(w, r, err)
 		return
 	}
 	writeJSON(w, 201, e)
+}
+
+// replace overwrites an existing entry (web edit form); files are managed by the file endpoints.
+func (s *Server) replace(w http.ResponseWriter, r *http.Request) {
+	in, ok := s.entry(w, r)
+	if !ok {
+		return
+	}
+	e, err := s.store.Update(r.PathValue("id"), in, time.Now())
+	if err != nil {
+		s.storeError(w, r, err)
+		return
+	}
+	writeJSON(w, 200, e)
 }
 
 func (s *Server) get(w http.ResponseWriter, r *http.Request) {

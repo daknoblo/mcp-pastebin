@@ -170,3 +170,49 @@ func TestFileUploadHTTPProtocol(t *testing.T) {
 		t.Fatalf("accepted oversized chunk: %d", w.Code)
 	}
 }
+
+func TestReplaceEntryKeepsIDCreatedFilesAndUpdatesSearch(t *testing.T) {
+	s, h := testServer(t)
+	var g store.Group
+	asJSON(t, request(t, h, "POST", "/api/groups", `{"name":"Arbeit"}`), 201, &g)
+	var e store.Entry
+	asJSON(t, request(t, h, "POST", "/api/entries", `{"type":"text","title":"Alt","content":"erster Inhalt"}`), 201, &e)
+	var f store.File
+	asJSON(t, request(t, h, "POST", "/api/entries/"+e.ID+"/files", `{"name":"a.txt","size":3}`), 201, &f)
+
+	source := "\ufeffpackage main\r\n\t// bleibt  \r\n"
+	body, _ := json.Marshal(map[string]any{"type": "code", "title": "Neu", "content": source, "language": "Go", "group_id": g.ID, "expires": time.Now().Add(time.Hour).UTC().Format(time.RFC3339)})
+	var got store.Entry
+	asJSON(t, request(t, h, "PUT", "/api/entries/"+e.ID, string(body)), 200, &got)
+	if got.ID != e.ID || !got.Created.Equal(e.Created) || got.Modified == nil || got.Expires == nil || len(got.Files) != 1 || got.Files[0].ID != f.ID {
+		t.Fatalf("replace did not keep identity, files and creation time: %+v", got)
+	}
+	saved, err := s.Get(e.ID, time.Now())
+	if err != nil || saved.Content != source || saved.Language != "Go" || saved.GroupID != g.ID || saved.Title != "Neu" {
+		t.Fatalf("persisted entry differs: %+v %v", saved, err)
+	}
+	if len(s.List("erster Inhalt", "created", false, time.Now())) != 0 || len(s.List("bleibt", "created", false, time.Now())) != 1 {
+		t.Fatal("search still uses the old content")
+	}
+
+	asJSON(t, request(t, h, "PUT", "/api/entries/"+e.ID, `{"type":"unknown"}`), 400, nil)
+	asJSON(t, request(t, h, "PUT", "/api/entries/"+e.ID, `{"type":"text","group_id":"`+strings.Repeat("a", 32)+`"}`), 400, nil)
+	asJSON(t, request(t, h, "PUT", "/api/entries/"+strings.Repeat("b", 32), `{"type":"text"}`), 404, nil)
+}
+
+func TestAutoFormatFallbackOnCreate(t *testing.T) {
+	_, h := testServer(t)
+	for _, c := range []struct{ content, format, language string }{
+		{"Können wir mit Starten, sobald GRS verfügbar ist, sollten wir in Prod aber darauf wechseln.", "text", ""},
+		{"# Notiz\n\n- eins\n- zwei\n\nSiehe [Wiki](https://example.org).", "markdown", ""},
+		{"package main\n\nfunc main() {\n\tprintln(\"x\")\n}\n", "code", "Go"},
+		{"  ", "files", ""},
+	} {
+		b, _ := json.Marshal(map[string]string{"type": "auto", "content": c.content})
+		var e store.Entry
+		asJSON(t, request(t, h, "POST", "/api/entries", string(b)), 201, &e)
+		if e.Type != c.format || e.Language != c.language || e.Content != c.content {
+			t.Errorf("%q: got %s/%q", c.content, e.Type, e.Language)
+		}
+	}
+}

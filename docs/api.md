@@ -11,8 +11,9 @@ Errors are JSON `{"error":"German message"}` with an appropriate non-2xx status.
 | GET | `/healthz` | 204 while HTTP is ready |
 | GET | `/api/config` | Maximum file/content sizes, chunk size and version |
 | GET | `/api/entries?q=…&sort=created&order=desc&group=…` | Summaries plus actual `disk_usage` in bytes; sort `created`, `expires`, `size`, `type`; `asc`/`desc`. `group` is empty (all), `none` (without group) or a group ID; search and sort apply within it. Also returns `groups` (with live `count`), `ungrouped` and `total` for the tabs |
-| POST | `/api/entries` | Create `{title,type,content,language,group_id,expires}`; type `code`, `markdown`, `rich`, `text`, `files`; optional existing `group_id`; nullable RFC3339 expiry |
-| GET | `/api/entries/<id>` | Raw entry (including `group_id`), sanitized server-rendered `html` and all file/offset metadata |
+| POST | `/api/entries` | Create `{title,type,content,language,group_id,expires}`; type `code`, `markdown`, `rich`, `text`, `files` or `auto`; optional existing `group_id`; nullable RFC3339 expiry. `auto` detects the format from the content on the server: Markdown, code (with its `language`), otherwise text; blank content becomes `files`. The browser form detects live and sends the resolved type (it alone can tell clipboard HTML, which becomes `rich`) |
+| PUT | `/api/entries/<id>` | Replace title, type, content, language, group and expiry (same body and `auto` handling as create); files stay and are managed with the file endpoints; sets `modified` and keeps `created`; returns the entry. Used by the edit form |
+| GET | `/api/entries/<id>` | Raw entry (including `group_id` and, once edited, `modified`), sanitized server-rendered `html` and all file/offset metadata |
 | PATCH | `/api/entries/<id>` | Change the group `{"group_id":"…"}` (empty = without group); returns the entry |
 | POST | `/api/entries/move` | Bulk move `{"ids":["…"],"group_id":"…"}`; returns `{"moved":n}`; unknown or expired IDs are skipped |
 | GET | `/api/groups` | `{groups:[{id,name,created,count}],ungrouped,total}` sorted by name |

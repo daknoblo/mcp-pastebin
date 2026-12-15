@@ -62,7 +62,7 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .primary { color: var(--cp-accent-fg); background: var(--cp-accent); border-color: var(--cp-accent); }
 .primary:hover { color: var(--cp-accent-fg); background: var(--cp-accent-hover); border-color: var(--cp-accent-hover); }
 .danger { color: var(--cp-danger); }
-input:not([type="checkbox"]):not([type="file"]), select { display: block; min-width: 0; width: 100%; margin-top: 6px; border: 1px solid var(--cp-border); border-radius: 0.625rem; padding: 10px 12px; background: var(--cp-surface); color: var(--cp-text); }
+input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), select { display: block; min-width: 0; width: 100%; margin-top: 6px; border: 1px solid var(--cp-border); border-radius: 0.625rem; padding: 10px 12px; background: var(--cp-surface); color: var(--cp-text); }
 input[type="checkbox"] { width: 17px; height: 17px; accent-color: var(--cp-accent); vertical-align: middle; margin-right: 8px; }
 input::placeholder { color: var(--cp-text-soft); }
 label { font-size: 13px; font-weight: 600; }
@@ -133,15 +133,24 @@ p { margin: 0 0 12px; }
 .title-input { grid-area: input; display: flex; gap: 8px; align-items: center; }
 .title-input input { margin-top: 6px; }
 .title-input button { margin-top: 6px; flex: none; }
-.ai-setup { flex: none; margin-top: 6px; font-size: 12px; font-weight: 600; white-space: nowrap; }
 #import-source { grid-area: import; margin-top: 6px; }
 #title-status { grid-area: status; min-height: 18px; }
-.option-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 16px 24px; margin-top: 16px; }
+.option-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 24px; margin-top: 16px; }
 .option-row label { display: block; }
 .option-row .field-help { margin-top: 4px; }
-.heading-actions { display: flex; align-items: end; gap: 12px; flex: none; }
-.inline-select { display: block; }
-.inline-select select { width: auto; min-width: 160px; margin-top: 4px; padding: 8px 12px; }
+.heading-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 12px; min-width: 0; }
+.page-heading:has(> .heading-actions) > div:first-child { min-width: 0; flex: 1 1 240px; }
+.group-field { min-width: 0; margin: 16px 0 0; padding: 0; border: 0; }
+.group-field legend { padding: 0; margin-bottom: 8px; font-size: 13px; font-weight: 600; }
+.pills { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.pill { position: relative; flex: none; display: inline-flex; font-size: 15px; font-weight: 600; cursor: pointer; }
+.pill input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.pill span { display: inline-flex; align-items: center; padding: 8px 16px; border: 1px solid var(--cp-border); border-radius: 999px; background: var(--cp-surface); color: var(--cp-text); white-space: nowrap; }
+.pill:hover span { border-color: var(--cp-border-strong); background: var(--cp-surface-soft); }
+.pill input:checked + span { color: var(--cp-accent-fg); background: var(--cp-accent); border-color: var(--cp-accent); }
+.pill input:focus-visible + span { outline: 2px solid var(--cp-accent); outline-offset: 3px; }
+.form-buttons { display: flex; flex-wrap: wrap; gap: 12px; justify-content: flex-end; }
+.file-row.removed .file-name { text-decoration: line-through; color: var(--cp-text-muted); }
 .settings-card { padding: 28px; margin-top: 24px; }
 .settings-card h2 { margin-bottom: 8px; }
 .inline-form { display: flex; align-items: end; gap: 12px; margin: 20px 0; }
@@ -252,7 +261,7 @@ footer { max-width: 1168px; padding: 20px 24px; margin: auto; display: flex; jus
   .title-input input { flex: 1 1 100%; }
   .list-meta { flex-wrap: wrap; gap: 12px; }
   .list-actions { margin-left: 0; flex-wrap: wrap; }
-  .heading-actions { flex-wrap: wrap; align-items: stretch; }
+  .heading-actions { justify-content: flex-start; width: 100%; }
   .settings-card { padding: 16px; }
   .settings-grid { grid-template-columns: 1fr; }
   .inline-form { flex-direction: column; align-items: stretch; }

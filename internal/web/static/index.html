@@ -47,19 +47,19 @@
     </section>
 
     <section id="new-view" hidden>
-      <div class="page-heading"><div><p class="eyebrow">ETWAS ABLEGEN</p><h1>Neuer Eintrag</h1><p class="muted">Ohne Ablaufdatum bleibt dein Eintrag dauerhaft erhalten.</p></div></div>
+      <div class="page-heading"><div><p id="form-eyebrow" class="eyebrow">ETWAS ABLEGEN</p><h1 id="form-heading">Neuer Eintrag</h1><p id="form-intro" class="muted">Ohne Ablaufdatum bleibt dein Eintrag dauerhaft erhalten.</p></div></div>
       <form id="create-form" class="card composer">
         <div class="title-row">
           <label for="title">Titel <span class="muted">(optional)</span></label>
-          <div class="title-input"><input id="title" maxlength="256" placeholder="Worum geht es?"><button id="title-regenerate" class="secondary" type="button" title="Titel aus dem Inhalt neu erzeugen">Neu erzeugen</button><a id="ai-setup" class="ai-setup" href="/einstellungen#ki" target="_blank" rel="noopener" title="Öffnet die KI-Einstellungen in einem neuen Tab" hidden>KI einrichten</a></div>
+          <div class="title-input"><input id="title" maxlength="256" placeholder="Worum geht es?"><button id="title-regenerate" class="secondary" type="button" title="Titel aus dem Inhalt neu erzeugen">Neu erzeugen</button></div>
           <button id="import-source" class="secondary" type="button">Textdatei einlesen</button><input id="source-file" type="file" hidden>
           <span id="title-status" class="field-help" role="status" aria-live="polite"></span>
         </div>
         <div class="form-row option-row">
-          <div id="language-field"><label>Sprache<select id="language"><option value="auto">Automatisch erkennen</option></select></label><span id="language-hint" class="field-help"></span></div>
-          <label>Format<select id="type"><option value="code">Quellcode</option><option value="markdown">Markdown</option><option value="rich">Text mit Formatierung</option><option value="text">Reiner Text</option><option value="files">Dateien</option></select></label>
-          <label>Gruppe<select id="group"></select></label>
+          <div id="format-field"><label>Format<select id="type"><option value="auto">Automatisch erkennen</option><option value="code">Quellcode</option><option value="markdown">Markdown</option><option value="rich">Text mit Formatierung</option><option value="text">Reiner Text</option><option value="files">Dateien</option></select></label><span id="format-hint" class="field-help" role="status" aria-live="polite"></span></div>
+          <div id="language-field" hidden><label>Sprache<select id="language"><option value="auto">Automatisch erkennen</option></select></label><span id="language-hint" class="field-help"></span></div>
         </div>
+        <fieldset id="group-field" class="group-field" hidden><legend>Gruppe</legend><div id="group" class="pills"></div></fieldset>
         <div id="source-panel">
           <div id="editor" aria-label="Quelltext eingeben"></div>
           <p class="field-help">Tabs, Einrückung, Zeilenenden und Leerzeichen bleiben erhalten. Keine automatische Formatierung.</p>
@@ -78,14 +78,14 @@
           <div id="rich-editor" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Formatierten Text eingeben" data-placeholder="Hier schreiben oder formatierten Text aus Word oder einer Webseite einfügen …"></div>
           <p class="field-help">Fett, Kursiv, Überschriften, Listen, Links und Tabellen bleiben erhalten. Unsichere Inhalte und eingebettete Medien werden entfernt.</p>
         </div>
-        <div class="attachments"><h2>Dateien <span class="muted">(optional)</span></h2><label class="dropzone" id="new-dropzone"><strong>Dateien hierher ziehen</strong><span>oder zum Auswählen klicken · mehrere Dateien möglich</span><span class="muted file-limit"></span><input id="new-file-input" type="file" multiple></label><div id="queued-files" class="file-list"></div></div>
-        <div class="form-footer"><label>Ablaufdatum <span class="muted">(optional)</span><input id="expires" type="datetime-local"><span class="field-help">Leer lassen = nie löschen · lokale Zeitzone</span></label><button id="save" class="primary" type="submit">Verschlüsselt speichern</button></div>
+        <div class="attachments"><h2>Dateien <span class="muted">(optional)</span></h2><label class="dropzone" id="new-dropzone"><strong>Dateien hierher ziehen</strong><span>oder zum Auswählen klicken · mehrere Dateien möglich</span><span class="muted file-limit"></span><input id="new-file-input" type="file" multiple></label><div id="edit-files" class="file-list" hidden></div><div id="queued-files" class="file-list"></div></div>
+        <div class="form-footer"><label>Ablaufdatum <span class="muted">(optional)</span><input id="expires" type="datetime-local"><span class="field-help">Leer lassen = nie löschen · lokale Zeitzone</span></label><div class="form-buttons"><button id="cancel-edit" class="secondary" type="button" hidden>Abbrechen</button><button id="save" class="primary" type="submit">Speichern</button></div></div>
       </form>
     </section>
 
     <section id="detail-view" hidden>
       <a class="back-link" href="/">← Alle Einträge</a>
-      <div class="page-heading"><div><p id="detail-type" class="eyebrow"></p><h1 id="detail-title"></h1><p id="detail-meta" class="muted"></p></div><div class="heading-actions"><label class="inline-select">Gruppe<select id="detail-group"></select></label><button id="delete-entry" class="danger secondary" type="button">Eintrag löschen</button></div></div>
+      <div class="page-heading"><div><p id="detail-type" class="eyebrow"></p><h1 id="detail-title"></h1><p id="detail-meta" class="muted"></p></div><div class="heading-actions"><div id="detail-group" class="pills" hidden></div><button id="edit-entry" class="secondary" type="button">Bearbeiten</button><button id="delete-entry" class="danger secondary" type="button">Eintrag löschen</button></div></div>
       <div id="detail-content" class="card content-card">
         <div id="copy-toolbar" class="editor-toolbar"><button id="copy-source" class="primary" type="button">Quelltext kopieren</button><button id="copy-formatted" type="button" class="secondary">Darstellung kopieren</button><button id="copy-plain" type="button" class="secondary">Nur Text kopieren</button><a id="raw-link" class="button secondary">Rohtext</a><a id="download-link" class="button secondary" download>Herunterladen</a></div>
         <div id="rendered" class="rendered"></div>
