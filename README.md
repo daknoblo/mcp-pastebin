@@ -48,7 +48,7 @@ designed for Docker behind an **HTTPS reverse proxy and Cloudflare Access**.
 
 ## Run locally
 
-Go 1.26 or newer is sufficient; the compiled browser assets are committed.
+Go 1.27.5 or newer is sufficient; the compiled browser assets are committed.
 Use a private localhost listener, not a public interface:
 
 ```bash
