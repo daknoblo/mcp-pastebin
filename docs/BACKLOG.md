@@ -1,6 +1,6 @@
 # Backlog – transfer
 
-Stand: 2026-12-15 · Status: MVP und Betriebsgrundlage fertig, Epic „Organisation & Komfort“ umgesetzt (PR #13), Epic „transfer über MCP“ umgesetzt (PR #15; offen: Owner-Schritte O-1 … O-4, T-47, T-48), Nachbesserung „Gruppen-„+“ und KI über Foundry“ in PR #16, zwei kleine Rückfragen offen
+Stand: 2026-12-15 · Status: MVP und Betriebsgrundlage fertig, Epic „Organisation & Komfort“ umgesetzt (PR #13), Epic „transfer über MCP“ umgesetzt (PR #15; offen: Owner-Schritte O-1 … O-4, T-47, T-48), Nachbesserung „Gruppen-„+“ und KI über Foundry“ in PR #16, Nachbesserung „Formular-Zeile, Sprache, Seitenbreite“ in PR #18, zwei kleine Rückfragen offen
 
 ## Ziel
 
@@ -273,6 +273,12 @@ Die sechs ursprünglichen MCP-Fragen sind beantwortet (E11–E18). Neu aus der A
 - [x] **T-68** Format „Automatisch erkennen“ als Standard: formatiertes Clipboard-HTML → Text mit Formatierung, deutliche Markdown-Merkmale → Markdown, Code-Merkmale → Quellcode mit Sprache, sonst reiner Text; Anzeige „Erkannt: …“, manuelle Wahl hat Vorrang, Sprache nur bei Quellcode sichtbar. Gemeinsame Regeln und Testfälle für Browser und Server (`internal/detect`), serverseitiger Fallback für `type: "auto"`.
 - [x] **T-69** Detailansicht: Gruppen-Labels und Aktionsknöpfe auf einer Zeile (kein Label darüber), bei vielen Gruppen umbrechend, mobil unter dem Titel.
 - [x] **T-85** Gespeicherte Einträge bearbeiten (nur Web-Oberfläche): Knopf „Bearbeiten“ neben „Eintrag löschen“, Formular „Eintrag bearbeiten“ mit allen Feldern, vorhandene Dateien entfernen und neue hinzufügen, Speichern überschreibt neu verschlüsselt (`PUT /api/entries/<id>`), Erstelldatum bleibt, „Geändert am“ in der Detailansicht, Titel wird beim Bearbeiten nie automatisch ersetzt, „Abbrechen“ führt zurück. MCP `update` bleibt draußen (T-90).
+
+### Nachbesserung „Formular-Zeile, Sprache sichtbar, breitere Seite“ ([#18](https://github.com/daknoblo/transfer/pull/18))
+
+- [x] **T-93** Sprache wieder immer sichtbar (Standard „Automatisch erkennen“, darunter „Erkannt: …“ wie beim Format); ist das Format sicher kein Quellcode (manuell Text, Markdown, Rich Text, Dateien oder erkannt), ist das Feld ausgegraut statt ausgeblendet, damit das Layout nicht springt. Bei leerem Editor und „Automatisch erkennen“ bleibt es aktiv.
+- [x] **T-94** Format, Sprache und Gruppe stehen in einer Zeile mit Beschriftungen oben; die Gruppen-Labels im Formular sind kompakter (gleiche Höhe wie die Dropdowns) und umbrechen innerhalb ihrer Spalte, mobil stapelt sich die Zeile. Gilt auch für „Eintrag bearbeiten“. Detailansicht und Tabs der Übersicht bleiben unverändert.
+- [x] **T-95** Inhaltsspalte breiter: 1280 px Inhalt statt 1120 px (CSS-Variable `--page-width`), Kopfzeile, Inhalt und Fußzeile fluchten auf allen Seiten; mobil unverändert.
 
 ### Später
 

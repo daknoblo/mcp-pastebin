@@ -287,34 +287,69 @@ test("groups: settings CRUD, tabs filter with search, URL state and deletion wit
   await expect(page.locator("#entries .entry-row", { hasText: "Tabtest Delta" })).toHaveCount(1);
 });
 
-test("new entry form: format and language share a row below the title, groups are labels, import button sits beside the title", async ({ page, request }) => {
-  await api(request, "POST", "/api/groups", { name: "Layout-Gruppe" });
+test("new entry form: format, language and groups share one row below the title, language is disabled instead of hidden, import button sits beside the title", async ({ page, request }) => {
+  for (const name of ["Layout-Gruppe", "Zweite Layout-Gruppe", "Dritte Layout-Gruppe", "Vierte Layout-Gruppe", "Fünfte Layout-Gruppe", "Sechste Layout-Gruppe", "Siebte Layout-Gruppe", "Achte Layout-Gruppe"]) await api(request, "POST", "/api/groups", { name });
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/?neu");
-  await expect(page.getByRole("combobox", { name: "Format", exact: true })).toHaveValue("auto");
-  await expect(page.locator("#language")).toBeHidden();
-  await page.getByRole("combobox", { name: "Format", exact: true }).selectOption("code");
+  const formatSelect = page.getByRole("combobox", { name: "Format", exact: true });
+  const languageSelect = page.getByRole("combobox", { name: "Sprache", exact: true });
+  await expect(formatSelect).toHaveValue("auto");
+  await expect(languageSelect).toBeVisible();
+  await expect(languageSelect).toBeEnabled();
+  await expect(page.locator("#language-hint")).toHaveText("Wird anhand des Inhalts erkannt.");
   const box = async locator => (await locator.boundingBox());
   const title = await box(page.locator("#title"));
   const importButton = await box(page.locator("#import-source"));
   const language = await box(page.locator("#language"));
   const format = await box(page.locator("#type"));
   const group = await box(page.locator("#group"));
+  const firstPill = await box(page.locator("#group .pill span").first());
   expect(Math.abs(importButton.y - title.y)).toBeLessThan(12);
   expect(importButton.x).toBeGreaterThan(title.x + title.width);
   expect(format.y).toBeGreaterThan(title.y + title.height);
   expect(Math.abs(language.y - format.y)).toBeLessThan(2);
-  expect(format.x).toBeLessThan(language.x);
-  expect(group.y).toBeGreaterThan(format.y + format.height);
-  await page.getByRole("combobox", { name: "Format", exact: true }).selectOption("rich");
+  expect(Math.abs(group.y - format.y)).toBeLessThan(2);
+  expect(format.x + format.width).toBeLessThan(language.x);
+  expect(language.x + language.width).toBeLessThan(group.x);
+  expect(firstPill.height).toBeCloseTo(format.height, 0);
+  expect(Math.abs(firstPill.y - format.y)).toBeLessThan(2);
+  const labels = await Promise.all(["#format-field label", "#language-field label", "#group-field .field-label"].map(sel => page.locator(sel).evaluate(n => Math.round(n.getBoundingClientRect().top))));
+  expect(new Set(labels).size).toBe(1);
+  expect(await page.locator("#group").evaluate(n => n.scrollHeight > 36 * 1.5)).toBe(true);
+  expect(group.x + group.width).toBeLessThanOrEqual(1440);
+
+  await formatSelect.selectOption("code");
+  await expect(languageSelect).toBeEnabled();
+  await formatSelect.selectOption("rich");
   await expect(page.locator("#import-source")).toBeHidden();
-  await expect(page.locator("#language")).toBeHidden();
+  await expect(languageSelect).toBeVisible();
+  await expect(languageSelect).toBeDisabled();
+  expect(await box(page.locator("#language"))).toEqual(language);
 
   await page.setViewportSize({ width: 375, height: 800 });
-  await page.getByRole("combobox", { name: "Format", exact: true }).selectOption("code");
+  await formatSelect.selectOption("code");
   const narrow = await Promise.all(["#title", "#type", "#language", "#group", "#import-source"].map(id => box(page.locator(id))));
   for (const b of narrow) expect(b.x + b.width).toBeLessThanOrEqual(375);
   expect(narrow[2].y).toBeGreaterThan(narrow[1].y);
+  expect(narrow[3].y).toBeGreaterThan(narrow[2].y);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
+test("page container is wider and header, content and footer share the same edges", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  for (const path of ["/", "/?neu", "/einstellungen"]) {
+    await page.goto(path);
+    await expect(page.locator("main")).toBeVisible();
+    const edges = await page.evaluate(() => {
+      const inner = (n, pad) => { const r = n.getBoundingClientRect(); return [Math.round(r.left + pad), Math.round(r.right - pad)]; };
+      const nav = document.querySelector(".masthead nav").getBoundingClientRect();
+      const brand = document.querySelector(".brand").getBoundingClientRect();
+      return { main: inner(document.querySelector("main"), 24), footer: inner(document.querySelector("footer"), 24), header: [Math.round(brand.left), Math.round(nav.right)] };
+    });
+    expect(edges.main[1] - edges.main[0]).toBe(1280);
+    expect(edges.footer).toEqual(edges.main);
+    expect(edges.header).toEqual(edges.main);
+  }
 });
 
 test("mobile tabs scroll horizontally", async ({ page, request }) => {
@@ -569,22 +604,24 @@ test("format detection: prose, Markdown and code are recognised, HTML paste beco
   const format = page.getByRole("combobox", { name: "Format", exact: true });
   await expect(format).toHaveValue("auto");
   await expect(format.locator("option:checked")).toHaveText("Automatisch erkennen");
-  await expect(page.locator("#language-field")).toBeHidden();
+  const languageSelect = page.getByRole("combobox", { name: "Sprache", exact: true });
+  await expect(languageSelect).toBeEnabled();
+  await expect(languageSelect.locator("option:checked")).toHaveText("Automatisch erkennen");
 
   await pasteIntoEditor(page, "Können wir mit Starten, sobald GRS verfügbar ist, sollten wir in Prod aber darauf wechseln.");
   await expect(hint).toHaveText("Erkannt: Text");
-  await expect(page.locator("#language-field")).toBeHidden();
+  await expect(languageSelect).toBeDisabled();
 
   await clearEditor(page);
   await pasteIntoEditor(page, "# Sprint-Notizen\n\n- Release verschoben\n- Doku ergänzen\n\nMehr im [Wiki](https://example.org).");
   await expect(hint).toHaveText("Erkannt: Markdown");
-  await expect(page.locator("#language-field")).toBeHidden();
+  await expect(languageSelect).toBeDisabled();
 
   // Typing is detected as well (debounced); code shows its language.
   await clearEditor(page);
   await page.keyboard.insertText("package main\n\nimport \"fmt\"\n\nfunc main() {\n\tfmt.Println(\"hallo\")\n}\n");
   await expect(hint).toHaveText("Erkannt: Quellcode (Go)");
-  await expect(page.locator("#language-field")).toBeVisible();
+  await expect(languageSelect).toBeEnabled();
   await expect(page.locator("#language-hint")).toHaveText("Erkannt: Go");
 
   await clearEditor(page);
@@ -596,7 +633,7 @@ test("format detection: prose, Markdown and code are recognised, HTML paste beco
   await clearEditor(page);
   await pasteIntoEditor(page, "Ein ganz normaler deutscher Satz ohne jede Technik.");
   await expect(hint).toHaveText("Erkannt: Text");
-  await expect(page.locator("#language-field")).toBeHidden();
+  await expect(languageSelect).toBeDisabled();
 
   // A manual format is never overwritten; detection resumes when "Automatisch erkennen" is chosen again.
   const source = "package main\r\n\r\nfunc main() {\r\n\tprintln(\"genau so\")  \r\n}\r\n";
@@ -604,7 +641,8 @@ test("format detection: prose, Markdown and code are recognised, HTML paste beco
   await clearEditor(page);
   await pasteIntoEditor(page, source);
   await expect(hint).toHaveText("");
-  await expect(page.locator("#language-field")).toBeHidden();
+  await expect(languageSelect).toBeDisabled();
+  await expect(page.locator("#language-hint")).toHaveText("");
   await page.waitForTimeout(500);
   await expect(format).toHaveValue("text");
   await format.selectOption("auto");
@@ -716,6 +754,13 @@ test("edit: every field, byte-exact code, files, group, search index and modifie
   await expect(page.locator("#expires")).not.toHaveValue("");
   await expect(page.locator("#edit-files .file-row")).toHaveCount(2);
   await expect(page.getByRole("button", { name: "Abbrechen" })).toBeVisible();
+
+  const editFormat = await page.locator("#type").boundingBox();
+  const editLanguage = await page.locator("#language").boundingBox();
+  const editGroup = await page.locator("#group").boundingBox();
+  await expect(page.locator("#language")).toBeEnabled();
+  expect(Math.abs(editLanguage.y - editFormat.y)).toBeLessThan(2);
+  expect(Math.abs(editGroup.y - editFormat.y)).toBeLessThan(2);
 
   await page.getByLabel("Titel (optional)").fill("Edit-Titel neu");
   await page.locator(".cm-content").click();
