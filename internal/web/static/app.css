@@ -23,6 +23,7 @@
   --cp-panel-strong: rgba(255, 255, 255, 0.96);
   --cp-sheen: rgba(255, 255, 255, 0.55);
   --cp-highlight: rgba(177, 31, 75, 0.12);
+  --page-width: 1280px;
 }
 html[data-theme="dark"] {
   color-scheme: dark;
@@ -67,7 +68,7 @@ input[type="checkbox"] { width: 17px; height: 17px; accent-color: var(--cp-accen
 input::placeholder { color: var(--cp-text-soft); }
 label { font-size: 13px; font-weight: 600; }
 :focus-visible { outline: 2px solid var(--cp-accent); outline-offset: 3px; }
-.masthead { display: flex; align-items: center; gap: 24px; padding: 20px max(24px, calc((100% - 1120px) / 2)); background: var(--cp-bg-elevated); border-bottom: 1px solid var(--cp-border); }
+.masthead { display: flex; align-items: center; gap: 24px; padding: 20px max(24px, calc((100% - var(--page-width)) / 2)); background: var(--cp-bg-elevated); border-bottom: 1px solid var(--cp-border); }
 .brand { color: var(--cp-text); font-size: 29px; font-weight: 750; letter-spacing: -1.5px; }
 .brand:hover { text-decoration: none; }
 .brand-dot { color: var(--cp-accent); }
@@ -75,7 +76,7 @@ label { font-size: 13px; font-weight: 600; }
 .private-badge span { color: var(--cp-success); font-size: 11px; }
 .masthead nav { display: flex; align-items: center; gap: 24px; margin-left: auto; }
 .masthead nav > a { color: var(--cp-text-muted); font-weight: 600; }
-main { max-width: 1168px; margin: 0 auto; padding: 40px 24px 64px; min-height: calc(100vh - 166px); }
+main { max-width: calc(var(--page-width) + 48px); margin: 0 auto; padding: 40px 24px 64px; min-height: calc(100vh - 166px); }
 .page-heading { display: flex; align-items: center; justify-content: space-between; gap: 24px; margin: 12px 0 32px; }
 .eyebrow { font-size: 11px; letter-spacing: 1.8px; font-weight: 700; color: var(--cp-accent); margin: 0 0 8px; }
 h1 { margin: 0 0 8px; font-size: clamp(28px, 4vw, 38px); line-height: 1.25; font-weight: 650; letter-spacing: -1.2px; overflow-wrap: anywhere; }
@@ -135,19 +136,24 @@ p { margin: 0 0 12px; }
 .title-input button { margin-top: 6px; flex: none; }
 #import-source { grid-area: import; margin-top: 6px; }
 #title-status { grid-area: status; min-height: 18px; }
-.option-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 24px; margin-top: 16px; }
-.option-row label { display: block; }
-.option-row .field-help { margin-top: 4px; }
+.option-row { display: grid; grid-template-columns: minmax(0, 15rem) minmax(0, 15rem) minmax(0, 1fr); gap: 16px 24px; align-items: start; margin-top: 16px; }
+.option-row label, .option-row .field-label { display: block; font-size: 13px; font-weight: 600; line-height: 1.6; }
+.option-row select { height: 36px; margin-top: 6px; padding-top: 0; padding-bottom: 0; }
+.option-row select:disabled { background: var(--cp-surface-soft); color: var(--cp-text-soft); cursor: not-allowed; }
+.option-row .field-help { margin-top: 4px; min-height: 18px; }
+.option-row .pills { margin-top: 6px; }
 .heading-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 12px; min-width: 0; }
 .page-heading:has(> .heading-actions) > div:first-child { min-width: 0; flex: 1 1 240px; }
-.group-field { min-width: 0; margin: 16px 0 0; padding: 0; border: 0; }
-.group-field legend { padding: 0; margin-bottom: 8px; font-size: 13px; font-weight: 600; }
+.group-field { min-width: 0; }
 .pills { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .pill { position: relative; flex: none; display: inline-flex; font-size: 15px; font-weight: 600; cursor: pointer; }
 .pill input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
 .pill span { display: inline-flex; align-items: center; padding: 8px 16px; border: 1px solid var(--cp-border); border-radius: 999px; background: var(--cp-surface); color: var(--cp-text); white-space: nowrap; }
 .pill:hover span { border-color: var(--cp-border-strong); background: var(--cp-surface-soft); }
 .pill input:checked + span { color: var(--cp-accent-fg); background: var(--cp-accent); border-color: var(--cp-accent); }
+.pills-compact { gap: 6px; }
+.pills-compact .pill { font-size: 13px; }
+.pills-compact .pill span { height: 36px; padding: 0 12px; }
 .pill input:focus-visible + span { outline: 2px solid var(--cp-accent); outline-offset: 3px; }
 .form-buttons { display: flex; flex-wrap: wrap; gap: 12px; justify-content: flex-end; }
 .file-row.removed .file-name { text-decoration: line-through; color: var(--cp-text-muted); }
@@ -233,7 +239,7 @@ progress { display: block; width: 100%; height: 12px; accent-color: var(--cp-acc
 .upload-panel p { margin: 0; font-size: 12px; }
 #notice { padding: 12px 16px; margin-bottom: 24px; background: var(--cp-accent-soft); border: 1px solid var(--cp-accent); border-radius: 0.625rem; overflow-wrap: anywhere; }
 #notice.error { color: var(--cp-danger); border-color: var(--cp-danger); background: var(--cp-surface); }
-footer { max-width: 1168px; padding: 20px 24px; margin: auto; display: flex; justify-content: space-between; gap: 24px; border-top: 1px solid var(--cp-border); color: var(--cp-text-soft); font-size: 12px; }
+footer { max-width: calc(var(--page-width) + 48px); padding: 20px 24px; margin: auto; display: flex; justify-content: space-between; gap: 24px; border-top: 1px solid var(--cp-border); color: var(--cp-text-soft); font-size: 12px; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
 @media (max-width: 700px) {
   .masthead { padding: 16px; gap: 12px; flex-wrap: wrap; }
@@ -254,7 +260,7 @@ footer { max-width: 1168px; padding: 20px 24px; margin: auto; display: flex; jus
   .entry-info { flex-basis: 65%; }
   .composer { padding: 16px; }
   .form-row, .form-footer { flex-direction: column; gap: 16px; align-items: stretch; }
-  .option-row { grid-template-columns: 1fr; gap: 12px; margin-top: 12px; }
+  .option-row { grid-template-columns: minmax(0, 1fr); gap: 12px; margin-top: 12px; }
   .title-row { grid-template-columns: minmax(0, 1fr); grid-template-areas: "label" "input" "status" "import"; }
   #import-source { margin-top: 0; }
   .title-input { flex-wrap: wrap; }

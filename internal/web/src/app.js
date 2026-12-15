@@ -144,7 +144,7 @@ function renderPills(container, name, selectedID, onChange) {
     container.append(label);
   }
   const empty = groups.length === 0;
-  (container.closest("fieldset") || container).hidden = empty;
+  (container.closest(".group-field") || container).hidden = empty;
 }
 function pillValue(container) {
   return container.querySelector("input:checked")?.value ?? "";
@@ -308,15 +308,19 @@ function updateFormatHint() {
   $("format-hint").textContent = $("type").value !== "auto" ? ""
     : empty ? "Wird anhand des Inhalts erkannt."
       : `Erkannt: ${detectedNames[kind]}${kind === "code" && detected.language ? ` (${detected.language})` : ""}`;
+  // The language stays visible; it is only disabled once the format is certainly not source code.
+  const undecided = $("type").value === "auto" && kind === "text" && empty;
+  $("language").disabled = kind !== "code" && !undecided;
+  if (kind !== "code") $("language-hint").textContent = undecided ? "Wird anhand des Inhalts erkannt." : "";
 }
 function setFormat() {
   const kind = effectiveFormat();
   $("source-panel").hidden = kind === "rich" || kind === "files";
   $("rich-panel").hidden = kind !== "rich";
-  $("language-field").hidden = kind !== "code";
   $("import-source").hidden = kind === "rich" || kind === "files";
+  const loading = editor.setLanguage(kind === "markdown" ? "Markdown" : kind === "code" ? $("language").value : "");
   updateFormatHint();
-  return editor.setLanguage(kind === "markdown" ? "Markdown" : kind === "code" ? $("language").value : "");
+  return loading;
 }
 // Clipboard HTML with real formatting (not just spans from a code editor) becomes "Text mit
 // Formatierung" - only into an empty editor, so no typed text is ever converted or lost.
@@ -862,6 +866,7 @@ async function start() {
     option.value = desc.name;
     $("language").append(option);
   }
+  await setFormat();
   $("nav-new").addEventListener("click", task(newEntry));
   $("empty-new").addEventListener("click", task(newEntry));
   $("create-form").addEventListener("submit", task(saveEntry));
