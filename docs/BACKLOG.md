@@ -280,7 +280,7 @@ Die sechs ursprünglichen MCP-Fragen sind beantwortet (E11–E18). Neu aus der A
 - [x] **T-94** Format, Sprache und Gruppe stehen in einer Zeile mit Beschriftungen oben; die Gruppen-Labels im Formular sind kompakter (gleiche Höhe wie die Dropdowns) und umbrechen innerhalb ihrer Spalte, mobil stapelt sich die Zeile. Gilt auch für „Eintrag bearbeiten“. Detailansicht und Tabs der Übersicht bleiben unverändert.
 - [x] **T-95** Inhaltsspalte breiter: 1280 px Inhalt statt 1120 px (CSS-Variable `--page-width`), Kopfzeile, Inhalt und Fußzeile fluchten auf allen Seiten; mobil unverändert.
 
-### Nachbesserung „MCP-Limits für 1M Token Kontext“
+### Nachbesserung „MCP-Limits für 1M Token Kontext“ ([#19](https://github.com/daknoblo/transfer/pull/19))
 
 - [x] **T-96** Limits für Modelle mit 1 Mio. Token Kontext (≈ 4 MB Text): `TRANSFER_MCP_MAX_BYTES` Standard 4 MiB (Maximum 16 MiB), neu `TRANSFER_MCP_MAX_BODY_BYTES` (Standard 8 MiB wie im Gateway; Start bricht ab, wenn es kleiner als MAX_BYTES + 64 KiB ist), `upload_file`-Grenze daraus abgeleitet (6 242 304 Bytes bei 8 MiB), `create` höchstens 10 MiB (Eintragslimit). Timeout 25 s bleibt (Messung: unter 1 s), `search`/`list` unverändert (nur Zusammenfassungen). Tests und Doku angepasst.
 
