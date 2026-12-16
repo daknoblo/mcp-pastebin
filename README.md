@@ -68,7 +68,7 @@ designed for Docker behind an **HTTPS reverse proxy and Cloudflare Access**.
   AI or on any error a local heuristic (first meaningful line) is used silently.
   A title you typed yourself is never overwritten.
 - **MCP for agents** (optional, off by default): AI agents can search, read and create
-  entries and upload files through the [mcp-gateway](https://github.com/daknoblo/mcp-gateway);
+  entries and upload files up to about 5.95 MiB through the [mcp-gateway](https://github.com/daknoblo/mcp-gateway);
   see [MCP für Agenten](#mcp-für-agenten).
 - The footer shows the build version (`vX.Y.Z`, or channel and short commit).
 - Embedded, self-hosted JS/CSS, no CDN or external runtime services.
@@ -184,19 +184,14 @@ veröffentlichten Listener** (`:8102`, Pfad `/mcp`, zustandslos, offizielles Go-
 [mcp-gateway](https://github.com/daknoblo/mcp-gateway) trägt es als Backend `transfer` ein
 (`http://transfer:8102/mcp`, Token = `TRANSFER_MCP_TOKEN`); Clients sehen die Tools als
 `transfer_search`, `transfer_list`, `transfer_list_groups`, `transfer_get`, `transfer_get_file`,
-`transfer_create`, `transfer_upload_file` und `transfer_prepare_upload`. Ohne Token ist MCP aus.
+`transfer_create` und `transfer_upload_file`. Ohne Token ist MCP aus.
 
 - Agenten dürfen **lesen und anlegen**, nie löschen oder ändern; alle Agenten sehen alle Einträge.
 - Text bis 4 MiB (`TRANSFER_MCP_MAX_BYTES`, 1 Mio. Token Kontext ≈ 4 MB Text, Maximum 16 MiB); **Inhalte gehen im Klartext in den Modell-Kontext**
   und in die Protokolle des Clients.
-- Kleine Dateien (bis ca. 6 MiB, abgeleitet aus `TRANSFER_MCP_MAX_BODY_BYTES`, Standard 8 MiB wie im Gateway) lädt `transfer_upload_file` direkt hoch (Text oder base64 im Aufruf). Schreiben (`create`, `upload_file`) begrenzt zusätzlich das Ausgabelimit des Modells.
-  Größere Dateien gehen **nicht** durch MCP: `transfer_prepare_upload` liefert ein Einmal-Ticket (30 min)
-  und ein fertiges curl-Skript (nur `sh`, `curl` und `dd` nötig, nichts zu installieren); der Upload läuft in
-  50-MiB-Chunks **über das mcp-gateway** (`TRANSFER_AGENT_UPLOAD_URL`, z. B.
-  `https://mcp-gateway-cloud.ddf6.de/upload/transfer`) mit dem vorhandenen Cloudflare-Service-Token des Gateways
-  (`MCP_GATEWAY_CF_CLIENT_ID` / `MCP_GATEWAY_CF_CLIENT_SECRET` auf dem Gerät). Die Upload-API gibt es nur auf dem
-  internen Listener `:8102`, nicht auf dem Web-Port. Limit standard 100 MiB, in den Einstellungen änderbar.
-- Compose braucht nur `TRANSFER_MCP_TOKEN` und `TRANSFER_AGENT_UPLOAD_URL` in der `.env`; Port 8102 bleibt unveröffentlicht.
+- Dateien bis ca. 5,95 MiB (abgeleitet aus `TRANSFER_MCP_MAX_BODY_BYTES`, Standard 8 MiB wie im Gateway) lädt `transfer_upload_file` direkt hoch (Text oder base64 im Aufruf); das Ausgabelimit des Modells begrenzt zusätzlich.
+  Einen Upload per Skript gibt es nicht mehr: Größere Dateien lädt der Owner selbst über die Weboberfläche hoch, der Agent sagt ihm das.
+- Compose braucht nur `TRANSFER_MCP_TOKEN` in der `.env`; Port 8102 bleibt unveröffentlicht.
 
 Alle Tools, Limits, Sicherheitsmodell, Gateway-Eintrag und Owner-Schritte: [docs/mcp.md](docs/mcp.md).
 

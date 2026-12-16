@@ -52,12 +52,10 @@ official Go SDK over stateless Streamable HTTP and is started only when
 write through `store.Create`. Tool names have no namespace; the mcp-gateway prefixes them
 (`transfer_search`).
 
-File contents never pass through MCP. `internal/agent` issues one-time upload tickets
-(256-bit random, only the SHA-256 hash is kept in memory, bound to name, size, group and
-expiry) and the internal MCP listener (`:8102`) redeems them on `/api/agent/uploads/…`, reached through the mcp-gateway only (the web port has no upload API). An upload creates a
-*pending* entry; completing it clears the mark. Pending entries without a live ticket are
-swept (also at startup, since tickets are not persisted). The limit for this path is an
-encrypted setting (`setting:agent`), capped by `TRANSFER_MAX_FILE_SIZE`. See [MCP](mcp.md).
+`upload_file` takes files up to about 5.95 MiB inside the tool call (limit derived from the request body
+limit) and stores them as a *pending* entry that is completed only when all bytes are written; a failure removes it
+again, and any pending entries left by a crash are swept at startup. Larger files are uploaded by the owner in
+the web UI. There is no agent upload ticket or script path (removed 2026-12-16). See [MCP](mcp.md).
 
 ## Optional AI titles
 
