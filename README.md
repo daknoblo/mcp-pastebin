@@ -187,9 +187,9 @@ veröffentlichten Listener** (`:8102`, Pfad `/mcp`, zustandslos, offizielles Go-
 `transfer_create`, `transfer_upload_file` und `transfer_prepare_upload`. Ohne Token ist MCP aus.
 
 - Agenten dürfen **lesen und anlegen**, nie löschen oder ändern; alle Agenten sehen alle Einträge.
-- Text bis 256 KiB (`TRANSFER_MCP_MAX_BYTES`); **Inhalte gehen im Klartext in den Modell-Kontext**
+- Text bis 4 MiB (`TRANSFER_MCP_MAX_BYTES`, 1 Mio. Token Kontext ≈ 4 MB Text, Maximum 16 MiB); **Inhalte gehen im Klartext in den Modell-Kontext**
   und in die Protokolle des Clients.
-- Kleine Dateien (bis 512 KiB) lädt `transfer_upload_file` direkt hoch (Text oder base64 im Aufruf).
+- Kleine Dateien (bis ca. 6 MiB, abgeleitet aus `TRANSFER_MCP_MAX_BODY_BYTES`, Standard 8 MiB wie im Gateway) lädt `transfer_upload_file` direkt hoch (Text oder base64 im Aufruf). Schreiben (`create`, `upload_file`) begrenzt zusätzlich das Ausgabelimit des Modells.
   Größere Dateien gehen **nicht** durch MCP: `transfer_prepare_upload` liefert ein Einmal-Ticket (30 min)
   und ein fertiges curl-Skript (nur `curl` nötig, nichts zu installieren); der Upload läuft in
   50-MiB-Chunks über `TRANSFER_PUBLIC_URL` hinter Cloudflare Access (Service-Token aus

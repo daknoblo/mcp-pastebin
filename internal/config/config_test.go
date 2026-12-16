@@ -10,7 +10,7 @@ import (
 
 func cleanEnv(t *testing.T) {
 	t.Helper()
-	for _, k := range []string{"ADDR", "DATA_DIR", "PASSPHRASE", "PASSPHRASE_FILE", "MAX_FILE_SIZE", "CLEANUP_INTERVAL", "UPLOAD_TIMEOUT", "UPLOAD_TOKEN_TTL", "MCP_TOKEN", "MCP_TOKEN_FILE", "MCP_ADDR", "MCP_MAX_BYTES", "MCP_READONLY", "MCP_RATE_LIMIT", "MCP_HOSTS", "PUBLIC_URL"} {
+	for _, k := range []string{"ADDR", "DATA_DIR", "PASSPHRASE", "PASSPHRASE_FILE", "MAX_FILE_SIZE", "CLEANUP_INTERVAL", "UPLOAD_TIMEOUT", "UPLOAD_TOKEN_TTL", "MCP_TOKEN", "MCP_TOKEN_FILE", "MCP_ADDR", "MCP_MAX_BYTES", "MCP_MAX_BODY_BYTES", "MCP_READONLY", "MCP_RATE_LIMIT", "MCP_HOSTS", "PUBLIC_URL"} {
 		t.Setenv("TRANSFER_"+k, "")
 	}
 }
@@ -50,7 +50,7 @@ func TestMCPIsOffWithoutToken(t *testing.T) {
 	cleanEnv(t)
 	t.Setenv("TRANSFER_PASSPHRASE", "x")
 	c, err := Load()
-	if err != nil || c.MCPEnabled || c.MCPToken != "" || c.MCPAddr != ":8102" || c.MCPMaxBytes != 256<<10 ||
+	if err != nil || c.MCPEnabled || c.MCPToken != "" || c.MCPAddr != ":8102" || c.MCPMaxBytes != 4<<20 || c.MCPMaxBodyBytes != 8<<20 ||
 		c.MCPReadOnly || c.UploadTokenTTL != 30*time.Minute || c.PublicURL != "" {
 		t.Fatalf("unexpected defaults: %#v, %v", c, err)
 	}
@@ -100,10 +100,11 @@ func TestMCPSettingsAndPublicURL(t *testing.T) {
 		t.Fatalf("unexpected configuration: %#v, %v", c, err)
 	}
 	for name, values := range map[string][]string{
-		"TRANSFER_PUBLIC_URL":     {"transfer-cloud.ddf6.de", "ftp://x.de", "https://user:pw@x.de", "https://x.de/?a=1", "https://x.de/#a", "https://"},
-		"TRANSFER_MCP_MAX_BYTES":  {"0", "-1", "abc", "1048577"},
-		"TRANSFER_MCP_READONLY":   {"vielleicht"},
-		"TRANSFER_MCP_RATE_LIMIT": {"0", "x"},
+		"TRANSFER_PUBLIC_URL":         {"transfer-cloud.ddf6.de", "ftp://x.de", "https://user:pw@x.de", "https://x.de/?a=1", "https://x.de/#a", "https://"},
+		"TRANSFER_MCP_MAX_BYTES":      {"0", "-1", "abc", "16777217"},
+		"TRANSFER_MCP_MAX_BODY_BYTES": {"0", "-1", "abc", "67108865"},
+		"TRANSFER_MCP_READONLY":       {"vielleicht"},
+		"TRANSFER_MCP_RATE_LIMIT":     {"0", "x"},
 	} {
 		for _, value := range values {
 			t.Setenv(name, value)
@@ -112,6 +113,26 @@ func TestMCPSettingsAndPublicURL(t *testing.T) {
 			}
 		}
 		t.Setenv(name, "")
+	}
+}
+
+func TestMCPBodyLimitMustFitTheTextLimit(t *testing.T) {
+	cleanEnv(t)
+	t.Setenv("TRANSFER_PASSPHRASE", "x")
+	t.Setenv("TRANSFER_MCP_MAX_BYTES", "16777216")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "TRANSFER_MCP_MAX_BODY_BYTES") {
+		t.Fatalf("16 MiB text with the 8 MiB default body limit: %v", err)
+	}
+	t.Setenv("TRANSFER_MCP_MAX_BODY_BYTES", "16777216")
+	if _, err := Load(); err == nil {
+		t.Fatal("body limit without room for the JSON envelope accepted")
+	}
+	t.Setenv("TRANSFER_MCP_MAX_BODY_BYTES", "33554432")
+	if c, err := Load(); err != nil || c.MCPMaxBytes != 16<<20 || c.MCPMaxBodyBytes != 32<<20 {
+		t.Fatalf("raised limits: %#v, %v", c, err)
+	}
+	if got := InlineUploadLimit(8 << 20); got != 6242304 || got/3*4+MCPBodyOverhead > 8<<20 {
+		t.Fatalf("inline limit for 8 MiB: %d", got)
 	}
 }
 

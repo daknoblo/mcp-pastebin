@@ -15,7 +15,7 @@ mcp-gateway  https://mcp-gateway-cloud.ddf6.de/mcp
    ▼
 transfer  http://transfer:8102/mcp      (nur wenn TRANSFER_MCP_TOKEN gesetzt ist)
 
-Kleine Dateien (bis 512 KiB): transfer_upload_file, Inhalt im Tool-Aufruf.
+Kleine Dateien (bis ca. 6 MiB): transfer_upload_file, Inhalt im Tool-Aufruf.
 Größere Dateien gehen NICHT durch MCP:
 Agent ── curl-Skript aus transfer_prepare_upload ──▶ Cloudflare Access (Service-Token)
       ──▶ https://transfer-cloud.ddf6.de/api/agent/uploads/… ──▶ transfer (:8080)
@@ -50,14 +50,27 @@ Die Compose-Datei reicht beide Variablen nur durch (leer = aus); der Port `8102`
 | `TRANSFER_MCP_TOKEN` | – (MCP aus) | Bearer-Token des Gateways für dieses Backend, **mindestens 32 Zeichen**, nur sichtbares ASCII (`openssl rand -hex 32`). Zu kurz = Startfehler. Auch `TRANSFER_MCP_TOKEN_FILE`. |
 | `TRANSFER_PUBLIC_URL` | – | Öffentliche URL von transfer, z. B. `https://transfer-cloud.ddf6.de`. Daraus baut `prepare_upload` den Upload-Befehl. Ohne sie meldet das Tool einen Fehler. Ein eigener Upload-Hostname später = nur eine andere URL. |
 | `TRANSFER_MCP_ADDR` | `:8102` | Adresse des MCP-Listeners. |
-| `TRANSFER_MCP_MAX_BYTES` | `262144` | Höchstgröße (Bytes) für Text beim Lesen **und** beim Anlegen sowie für `get_file`. Maximal 1048576. |
+| `TRANSFER_MCP_MAX_BYTES` | `4194304` (4 MiB) | Höchstgröße (Bytes) für Text beim Lesen **und** beim Anlegen sowie für `get_file`. 1 Mio. Token Kontext entsprechen grob 4 MB Text. Maximal 16777216 (16 MiB); angelegt werden können wegen des Eintragslimits höchstens 10 MiB. |
+| `TRANSFER_MCP_MAX_BODY_BYTES` | `8388608` (8 MiB) | Größe des Request-Bodys des MCP-Listeners, passend zum Gateway (`MCP_GATEWAY_MAX_BODY_BYTES`, 8 MiB). Muss mindestens `TRANSFER_MCP_MAX_BYTES` + 64 KiB (JSON-Umschlag) betragen, sonst **Startfehler**; maximal 67108864. Daraus folgt die Grenze von `upload_file` (siehe unten). |
 | `TRANSFER_MCP_READONLY` | `0` | `1` blendet die Schreib-Tools `create`, `upload_file` und `prepare_upload` aus. |
 | `TRANSFER_MCP_RATE_LIMIT` | `120` | Anfragen pro Minute (alle Clients zusammen); darüber `429`. |
 | `TRANSFER_MCP_HOSTS` | `transfer,localhost,127.0.0.1,::1` | Erlaubte Host-Header (ohne Port, kommagetrennt). Ein vorhandener `Origin` muss ebenfalls dazugehören. |
 | `TRANSFER_UPLOAD_TOKEN_TTL` | `30m` | Gültigkeit eines Upload-Tickets (bei laufendem Upload verlängert jeder Chunk um diese Zeit). |
 
-Der Request-Body ist auf 1 MiB begrenzt (wie im Gateway), ein Aufruf bricht nach 25 s ab
-(das Gateway erlaubt 30 s). Beides reicht, weil keine Dateiinhalte durch MCP laufen.
+Der Request-Body ist standardmäßig auf 8 MiB begrenzt (wie im Gateway), ein Aufruf bricht nach 25 s ab
+(das Gateway erlaubt 30 s). Beides reicht auch für 4-MiB-Texte und die größten `upload_file`-Requests:
+Ver- und Entschlüsseln, Suchen und Dekodieren dauern Millisekunden (die Tests messen unter einer Sekunde);
+das Gateway-Timeout muss nicht angehoben werden. Wer `TRANSFER_MCP_MAX_BYTES` über 8 MiB − 64 KiB hebt,
+muss auch `TRANSFER_MCP_MAX_BODY_BYTES` und `MCP_GATEWAY_MAX_BODY_BYTES` anheben. Ein zu kleines Body-Limit
+bricht den Start ab, statt es still zu vergrößern: Das Gateway davor hat sein eigenes Limit, das nur der Owner
+abstimmen kann.
+
+**Modell-Kontext.** 1 Mio. Token ≈ 4 MB Text; deshalb ist 4 MiB der Standard. Der Text von `get` und `get_file`
+steht in der Antwort doppelt (Text und `structuredContent`), eine 4-MiB-Antwort ist also gut 8 MiB groß; das
+Gateway begrenzt Antworten nicht. Schreibend (`create`, `upload_file`) begrenzt zusätzlich das **Ausgabelimit des
+Modells**, wie viel ein Agent am Stück schreiben kann, meist deutlich weniger als der Kontext. `search` und `list`
+liefern nur Zusammenfassungen (kein Snippet, kein Inhalt); 20 Treffer je Aufruf (maximal 100) bleiben, ein
+größerer Kontext würde die Ausgabe dort nicht verbessern.
 
 ## Tools
 
@@ -73,7 +86,7 @@ strukturiert (JSON). Abgelaufene Einträge erscheinen nie. Lese-Tools tragen
 | `get` | lesen | `id`, optional `max_bytes` | Metadaten, `content` **byte-genau** (Rich Text: gespeicherter, bereinigter HTML-Quelltext), Dateiliste. Über der Grenze: Anfang des Inhalts mit `truncated=true`, `total_bytes` und `note` statt stillem Abschneiden (nie mitten in einem Zeichen) |
 | `get_file` | lesen | `id`, `file_id`, optional `max_bytes` | Metadaten immer; Inhalt nur bis `TRANSFER_MCP_MAX_BYTES` (Text als UTF-8, sonst Base64). Größere Dateien: nur Metadaten plus Hinweis, sie laden in der Weboberfläche |
 | `create` | schreiben | `title`, `content`, `type` (`text`/`code`/`markdown`), `language`, `group`, `expires` | `id` und `path` (`/entry/<id>`). Legt immer neu an, überschreibt nie |
-| `upload_file` | schreiben | `filename`, `content`, `encoding` (`utf-8` oder `base64`), `group`, `expires`, `title` | Lädt eine **kleine Datei** (höchstens 512 KiB) direkt hoch: `id`, `file_id`, `path`, `size`. Legt immer neu an |
+| `upload_file` | schreiben | `filename`, `content`, `encoding` (`utf-8` oder `base64`), `group`, `expires`, `title` | Lädt eine **kleine Datei** (höchstens ca. 6 MiB, siehe unten) direkt hoch: `id`, `file_id`, `path`, `size`. Legt immer neu an |
 | `prepare_upload` | schreiben | `filename`, `size` (Byte), `group`, `expires`, `title`, `path` (lokaler Pfad) | Für **größere Dateien**: Einmal-Ticket, Ablaufzeit und ein fertiges `curl_script`. Lädt selbst **nichts** hoch |
 
 Hinweise:
@@ -96,9 +109,11 @@ Hinweise:
 Zwei Wege, beide nur über MCP angebunden; der Agent muss nichts installieren:
 
 **Kleine Dateien, direkt durch MCP: `transfer_upload_file`.** Der Inhalt steht im Tool-Aufruf, als Text
-(`utf-8`, byte-genau) oder `base64` für Binärdaten. Grenze **512 KiB** nach dem Dekodieren: Base64 macht
-daraus höchstens ca. 683 KiB, das Request-Limit des Gateways (1 MiB) bleibt sicher eingehalten (ein Test
-prüft das). Zusätzlich gilt das einstellbare Limit (siehe unten), falls es kleiner ist. Der Eintrag
+(`utf-8`, byte-genau) oder `base64` für Binärdaten. Die Grenze folgt dem Body-Limit: `(TRANSFER_MCP_MAX_BODY_BYTES − 64 KiB) / 4 × 3` Bytes nach dem Dekodieren,
+bei 8 MiB also **6 242 304 Bytes (≈ 5,95 MiB)**. Base64 macht daraus höchstens ca. 8,3 Mio. Bytes, JSON-Umschlag
+inklusive bleibt der Request unter 8 MiB (ein Test prüft den größten erlaubten Request). Text (`utf-8`) mit vielen
+Anführungszeichen oder Steuerzeichen wird beim JSON-Kodieren größer; ein Request über dem Body-Limit endet mit 413,
+dann besser `base64` verwenden. Die Datei geht durch den Kontext des Agenten und wird vom Ausgabelimit seines Modells begrenzt. Zusätzlich gilt das einstellbare Limit (siehe unten), falls es kleiner ist. Der Eintrag
 (Typ Dateien, Titel = Dateiname oder `title`, Gruppe, Ablauf) wird erst sichtbar, wenn die Datei vollständig ist.
 
 **Größere Dateien bis zum Limit: `transfer_prepare_upload` und curl.** Der Dateiinhalt geht **nicht** durch MCP
@@ -169,8 +184,8 @@ In der Admin-Oberfläche des mcp-gateway (`/admin`) ein Backend anlegen:
 
 transfer und das Gateway müssen ein gemeinsames Docker-Netz haben (`docker_global`); Port 8102
 wird nicht veröffentlicht. Das Gateway reicht keine Client-Header (auch nicht die Cloudflare-Header)
-an das Backend weiter. Die Gateway-Limits (Body 1 MiB, 30 s je Aufruf) genügen für alle Tools, es
-muss nichts angehoben werden. „Verbindung testen“ listet danach `transfer_search` … `transfer_prepare_upload`.
+an das Backend weiter. Das Gateway muss Requests bis 8 MiB annehmen (`MCP_GATEWAY_MAX_BODY_BYTES`, Standard 8 MiB) und Antworten ohne eigenes kleines Limit durchreichen; die 30 s je Aufruf genügen,
+es muss nichts angehoben werden. „Verbindung testen“ listet danach `transfer_search` … `transfer_prepare_upload`.
 
 ### Client-Beispiel (`~/.copilot/mcp-config.json`)
 

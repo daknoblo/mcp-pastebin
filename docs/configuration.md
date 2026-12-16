@@ -16,7 +16,8 @@ mode. The Compose example sets only the required passphrase from `.env`.
 | `TRANSFER_CLEANUP_INTERVAL` | `1m` | app default | Interval for deletion of expired entries; minimum `1s`. Expired entries become inaccessible immediately and are also removed at startup. |
 | `TRANSFER_MCP_TOKEN` | unset (MCP off) | unset | Bearer token of the MCP endpoint, at least 32 visible ASCII characters (`openssl rand -hex 32`); shorter fails startup. **Without it there is no MCP listener and no agent upload API.** Also `TRANSFER_MCP_TOKEN_FILE`; not both. See [MCP](mcp.md). |
 | `TRANSFER_MCP_ADDR` | `:8102` | app default | Address of the second, unpublished MCP listener (path `/mcp`). Never publish this port. |
-| `TRANSFER_MCP_MAX_BYTES` | `262144` | app default | Maximum text bytes read or created through MCP and read by `get_file` (1 to 1048576). |
+| `TRANSFER_MCP_MAX_BYTES` | `4194304` (4 MiB) | app default | Maximum text bytes read or created through MCP and read by `get_file` (1 to 16777216). 1M tokens of context are roughly 4 MB of text; created entries are additionally capped at 10 MiB. |
+| `TRANSFER_MCP_MAX_BODY_BYTES` | `8388608` (8 MiB) | app default | Request body limit of the MCP listener, matching the mcp-gateway (1 to 67108864). Must be at least `TRANSFER_MCP_MAX_BYTES` plus 64 KiB, otherwise startup fails. `upload_file` accepts raw files up to `(limit − 64 KiB) / 4 × 3` bytes (6242304 at 8 MiB). |
 | `TRANSFER_MCP_READONLY` | `0` | app default | `1` removes the write tools `create`, `upload_file` and `prepare_upload`. |
 | `TRANSFER_MCP_RATE_LIMIT` | `120` | app default | MCP requests per minute across all clients. |
 | `TRANSFER_MCP_HOSTS` | `transfer,localhost,127.0.0.1,::1` | app default | Allowed `Host` (and `Origin`) names without port, comma-separated. |

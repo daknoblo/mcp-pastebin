@@ -44,8 +44,8 @@ Cloudflare (Access) und Traefik.
 | E11 | MCP: Rolle | Owner 2026-12-15: transfer ist ein Backend des **mcp-gateway** mit Namensraum `transfer_…` (Tools `transfer_search` …); nur im Docker-Netz `docker_global` erreichbar. |
 | E12 | MCP: Endpunkt | Im **selben Binary**, **zweiter, nicht veröffentlichter Listener** (`:8102`, Pfad `/mcp`), getrennt von der Web-Oberfläche. Zustandslos, Go-SDK v1.9.x, eigenes Bearer-Token `TRANSFER_MCP_TOKEN`; ohne Token ist MCP aus. |
 | E13 | MCP: Rechte | Agenten dürfen **lesen und schreiben**: `create` für Text/Code/Markdown mit Gruppe und Ablauf, dazu Datei-Upload (E15). `delete` und `update` gibt es über MCP **nicht**; Löschen bleibt in der Web-Oberfläche (siehe „Später“). |
-| E14 | MCP: Texte | Lesen und Anlegen von Text nur bis 256 KiB (`TRANSFER_MCP_MAX_BYTES`), weil Inhalte im Klartext in den Modell-Kontext gehen und das Gateway 1 MiB je Request und 30 s je Aufruf erlaubt. Größeres läuft als Datei. |
-| E15 | Datei-Upload für Agenten | Nur über MCP, nichts zu installieren (E19). Kleine Dateien bis 512 KiB lädt `transfer_upload_file` direkt (Text oder Base64 im Aufruf; unter dem 1-MiB-Request-Limit des Gateways). Größere Dateien gehen **nicht** durch MCP: `transfer_prepare_upload` prüft Name, Größe und Gruppe und liefert ein Einmal-Ticket plus fertiges **curl-Skript**, das in 50-MiB-Chunks über den öffentlichen Hostnamen hochlädt. Maximale Größe zunächst **100 MiB**, **in den Einstellungen der Web-Oberfläche** änderbar; gilt für beide Wege. |
+| E14 | MCP: Texte | Lesen und Anlegen von Text nur bis 4 MiB (`TRANSFER_MCP_MAX_BYTES`, ursprünglich 256 KiB; 1 Mio. Token Kontext ≈ 4 MB), weil Inhalte im Klartext in den Modell-Kontext gehen; das Gateway erlaubt 8 MiB je Request und 30 s je Aufruf (T-96). Größeres läuft als Datei. |
+| E15 | Datei-Upload für Agenten | Nur über MCP, nichts zu installieren (E19). Kleine Dateien bis ca. 6 MiB (ursprünglich 512 KiB) lädt `transfer_upload_file` direkt (Text oder Base64 im Aufruf; Grenze aus dem Body-Limit abgeleitet, T-96). Größere Dateien gehen **nicht** durch MCP: `transfer_prepare_upload` prüft Name, Größe und Gruppe und liefert ein Einmal-Ticket plus fertiges **curl-Skript**, das in 50-MiB-Chunks über den öffentlichen Hostnamen hochlädt. Maximale Größe zunächst **100 MiB**, **in den Einstellungen der Web-Oberfläche** änderbar; gilt für beide Wege. |
 | E16 | MCP: Sichtbarkeit | Alle Agenten sehen alle Einträge, keine Trennung nach Gerät, Client oder Gruppe (wie beim Gateway und mcp-vault). |
 | E17 | Zugang Agenten-Upload | Die Agenten laufen auf den Macs des Owners, also geht der Upload über `transfer-cloud.ddf6.de` hinter Cloudflare Access. Dafür braucht transfer einen **Cloudflare-Access-Service-Token** (wie mcp-gateway) plus das Einmal-Ticket der App. Der Service-Token öffnet den ganzen Hostnamen (siehe Epic). **Owner-Schritt** O-1. |
 | E18 | Reihenfolge | Das MCP-Epic beginnt **nach dem Gruppen-PR** (T-10), damit `group` von Anfang an funktioniert. |
@@ -107,7 +107,7 @@ Nach [mcp-gateway](https://github.com/daknoblo/mcp-gateway) (Backlog, README auf
 
 - Das Gateway ist der **einzige externe MCP-Endpunkt** (Cloudflare Access mit Service-Token plus Bearer-Token, Host-/Origin-Prüfung). Backends hängen nur im internen Docker-Netz und tragen ein **eigenes internes Token** (`Authorization: Bearer …`). Header der Clients werden nie weitergereicht.
 - Namensräume: Tool `search` im Backend `transfer` heißt für Clients `transfer_search`. Backends werden in der Admin-Oberfläche des Gateways (`/admin`) eingetragen, ohne Neustart.
-- Das Gateway begrenzt Requests auf **1 MiB** (`MCP_GATEWAY_MAX_BODY_BYTES`), Backend-Aufrufe auf **30 s** und 600 Anfragen/min. Deshalb laufen **keine Dateiinhalte** durch MCP (E14, E15).
+- Das Gateway begrenzt Requests auf **8 MiB** (`MCP_GATEWAY_MAX_BODY_BYTES`, ursprünglich 1 MiB), Backend-Aufrufe auf **30 s** und 600 Anfragen/min. Große Dateiinhalte laufen deshalb weiter **nicht** durch MCP (E14, E15).
 - transfer ist schon im Netz `docker_global`; das Gateway erreicht es dort ohne neue Veröffentlichung.
 
 #### Technik
@@ -119,7 +119,7 @@ Nach [mcp-gateway](https://github.com/daknoblo/mcp-gateway) (Backlog, README auf
 | Ort | Im **bestehenden Binary** (der Store ist durch Dateisperre und den Schlüssel im Prozess exklusiv; ein zweiter Container könnte die Daten nicht öffnen). |
 | Listener | **Zweiter Listener** `TRANSFER_MCP_ADDR` (Standard `:8102`), im Compose **nicht veröffentlicht**; Pfad `/mcp`. Weder über Traefik noch über den Cloudflare-Hostnamen erreichbar. |
 | Schalter | `TRANSFER_MCP_TOKEN` (oder `_FILE`), ≥ 32 Byte, konstante Zeit. **Ohne Token ist MCP aus** (kein Listener). Zu kurzes Token = Startfehler. `TRANSFER_MCP_READONLY=1` schaltet die Schreib-Tools ab (Standard: an). |
-| Limits | `TRANSFER_MCP_MAX_BYTES` (Standard 262144 = 256 KiB) für Texte beim Lesen **und** beim Anlegen; Request-Body ≤ 1 MiB; Rate-Limit (Standard 120/min); Aufruf-Timeout unter den 30 s des Gateways. |
+| Limits | `TRANSFER_MCP_MAX_BYTES` (Standard 4 MiB) für Texte beim Lesen **und** beim Anlegen; `TRANSFER_MCP_MAX_BODY_BYTES` (Standard 8 MiB); Rate-Limit (Standard 120/min); Aufruf-Timeout unter den 30 s des Gateways. |
 | Host/Origin | Erlaubte Hosts konfigurierbar (Standard `transfer`, `localhost`, `127.0.0.1`). |
 | Öffentliche URL | `TRANSFER_PUBLIC_URL` (z. B. `https://transfer-cloud.ddf6.de`, optional): nötig, damit `prepare_upload` fertige Befehle liefern kann. Ohne sie fehlt dem Tool die URL und es meldet das als Fehler. |
 | Compose | Zwei Zeilen mehr in `environment` (`TRANSFER_MCP_TOKEN`, `TRANSFER_PUBLIC_URL`); Port 8102 bleibt unveröffentlicht. |
@@ -156,7 +156,7 @@ auf den **Macs des Owners**, nicht auf dem VPS; der Upload geht deshalb über de
 Ablauf:
 
 1. Der Agent ruft `transfer_prepare_upload(filename, size, group, expires?)`. transfer prüft Dateiname, Größe gegen das konfigurierte Limit und die Gruppe und legt ein **Upload-Ticket** an.
-2. Das Tool liefert ein fertiges **curl-Skript** (nur `sh`, `curl`, `dd`; auf macOS vorhanden, nichts zu installieren, E19). Kleine Dateien bis 512 KiB gehen stattdessen mit `transfer_upload_file` direkt durch MCP.
+2. Das Tool liefert ein fertiges **curl-Skript** (nur `sh`, `curl`, `dd`; auf macOS vorhanden, nichts zu installieren, E19). Kleine Dateien bis ca. 6 MiB gehen stattdessen mit `transfer_upload_file` direkt durch MCP.
 3. Der Agent führt das Skript lokal aus. Es lädt in **50-MiB-Chunks** hoch (unter dem 100-MB-Limit von Cloudflare), mit Wiederaufnahme nach Abbruch. Anmeldung bei Cloudflare über Service-Token aus der Umgebung, nur als Variablen referenziert.
 4. Der Eintrag (Typ `files`, Titel = Dateiname oder `title`, Gruppe, Ablauf) entsteht beim ersten Chunk-Aufruf; nach `complete` ist das Ticket verbraucht.
 
@@ -279,6 +279,10 @@ Die sechs ursprünglichen MCP-Fragen sind beantwortet (E11–E18). Neu aus der A
 - [x] **T-93** Sprache wieder immer sichtbar (Standard „Automatisch erkennen“, darunter „Erkannt: …“ wie beim Format); ist das Format sicher kein Quellcode (manuell Text, Markdown, Rich Text, Dateien oder erkannt), ist das Feld ausgegraut statt ausgeblendet, damit das Layout nicht springt. Bei leerem Editor und „Automatisch erkennen“ bleibt es aktiv.
 - [x] **T-94** Format, Sprache und Gruppe stehen in einer Zeile mit Beschriftungen oben; die Gruppen-Labels im Formular sind kompakter (gleiche Höhe wie die Dropdowns) und umbrechen innerhalb ihrer Spalte, mobil stapelt sich die Zeile. Gilt auch für „Eintrag bearbeiten“. Detailansicht und Tabs der Übersicht bleiben unverändert.
 - [x] **T-95** Inhaltsspalte breiter: 1280 px Inhalt statt 1120 px (CSS-Variable `--page-width`), Kopfzeile, Inhalt und Fußzeile fluchten auf allen Seiten; mobil unverändert.
+
+### Nachbesserung „MCP-Limits für 1M Token Kontext“ ([#19](https://github.com/daknoblo/transfer/pull/19))
+
+- [x] **T-96** Limits für Modelle mit 1 Mio. Token Kontext (≈ 4 MB Text): `TRANSFER_MCP_MAX_BYTES` Standard 4 MiB (Maximum 16 MiB), neu `TRANSFER_MCP_MAX_BODY_BYTES` (Standard 8 MiB wie im Gateway; Start bricht ab, wenn es kleiner als MAX_BYTES + 64 KiB ist), `upload_file`-Grenze daraus abgeleitet (6 242 304 Bytes bei 8 MiB), `create` höchstens 10 MiB (Eintragslimit). Timeout 25 s bleibt (Messung: unter 1 s), `search`/`list` unverändert (nur Zusammenfassungen). Tests und Doku angepasst.
 
 ### Später
 
