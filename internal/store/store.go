@@ -54,8 +54,8 @@ type Entry struct {
 	Modified *time.Time `json:"modified,omitempty"`
 	Expires  *time.Time `json:"expires,omitempty"`
 	Files    []File     `json:"files"`
-	// Pending marks an agent upload that has not been completed yet; such
-	// entries are swept when their upload ticket is gone.
+	// Pending marks an upload_file entry that has not been completed yet; it is
+	// removed at the next start if the process died.
 	Pending bool `json:"pending,omitempty"`
 	Deleted bool `json:"-"`
 }
@@ -133,7 +133,8 @@ func Open(dir, passphrase string, maxFile int64) (*Store, error) {
 	if _, err := db.Exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000; PRAGMA temp_store=MEMORY;
 		CREATE TABLE IF NOT EXISTS entries (id TEXT PRIMARY KEY, payload BLOB NOT NULL);
 		CREATE TABLE IF NOT EXISTS groups (id TEXT PRIMARY KEY, payload BLOB NOT NULL);
-		CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, payload BLOB NOT NULL);`); err != nil {
+		CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, payload BLOB NOT NULL);
+		DELETE FROM settings WHERE name='agent';`); err != nil { // limit of the removed script upload
 		return nil, err
 	}
 	s := &Store{db: db, vault: v, dir: dir, lock: lock, entries: map[string]Entry{}, groups: map[string]Group{}, maxFile: maxFile}

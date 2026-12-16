@@ -19,7 +19,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/daknoblo/transfer/internal/agent"
 	"github.com/daknoblo/transfer/internal/ai"
 	"github.com/daknoblo/transfer/internal/config"
 	"github.com/daknoblo/transfer/internal/detect"
@@ -39,7 +38,6 @@ type Server struct {
 	log      *slog.Logger
 	index    *template.Template
 	ai       *ai.Client
-	agent    *agent.Service
 
 	// foundry is set in Foundry mode (AZURE_RESOURCE_ID); foundryErr explains an unusable setup.
 	foundry    *foundry.Client
@@ -49,10 +47,6 @@ type Server struct {
 
 // Option customizes New.
 type Option func(*Server)
-
-// WithAgent shares the agent upload service with the MCP server, which issues
-// the tickets this server redeems.
-func WithAgent(a *agent.Service) Option { return func(s *Server) { s.agent = a } }
 
 // WithFoundryOptions passes options (test endpoints) to the Foundry client.
 func WithFoundryOptions(opts ...foundry.Option) Option {
@@ -78,9 +72,6 @@ func New(s *store.Store, cfg config.Config, log *slog.Logger, opts ...Option) (h
 		}
 	}
 	srv.config.AzureClientSecret = ""
-	if srv.agent == nil {
-		srv.agent = agent.New(s, cfg, log)
-	}
 	mux := http.NewServeMux()
 	static, err := fs.Sub(assets, "static")
 	if err != nil {
@@ -110,8 +101,6 @@ func New(s *store.Store, cfg config.Config, log *slog.Logger, opts ...Option) (h
 	mux.HandleFunc("PUT /api/settings/ai", srv.putAI)
 	mux.HandleFunc("POST /api/settings/ai/test", srv.testAI)
 	mux.HandleFunc("POST /api/settings/ai/deployments", srv.refreshDeployments)
-	mux.HandleFunc("GET /api/settings/agent", srv.getAgentSettings)
-	mux.HandleFunc("PUT /api/settings/agent", srv.putAgentSettings)
 	mux.HandleFunc("POST /api/title", srv.title)
 	mux.HandleFunc("GET /raw/{id}", srv.raw)
 	mux.HandleFunc("GET /download/{id}", srv.download)
