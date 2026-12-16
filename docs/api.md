@@ -25,7 +25,7 @@ Errors are JSON `{"error":"German message"}` with an appropriate non-2xx status.
 | POST | `/api/settings/ai/test` | Same body as `PUT`, not saved; returns `{ok,message}` (German explanation incl. missing roles) |
 | POST | `/api/settings/ai/deployments` | Foundry mode only (404 otherwise): re-read endpoint and deployments from ARM; returns `{ok,message,ai}` with the updated view |
 | POST | `/api/title` | `{"content":"…"}` → `{"title":"…","source":"ai"|"local"}`. Never fails because of the AI endpoint; falls back to a local heuristic |
-| GET | `/api/settings/agent` | `{max_upload,default_max_upload,limit,chunk_size,mcp_enabled,public_url_set}`; `max_upload` is the size limit (bytes) for uploads started through MCP |
+| GET | `/api/settings/agent` | `{max_upload,default_max_upload,limit,chunk_size,mcp_enabled,upload_url_set}`; `max_upload` is the size limit (bytes) for uploads started through MCP |
 | PUT | `/api/settings/agent` | Save `{"max_upload":bytes}` (1 to `limit`); applies to agent uploads only |
 | DELETE | `/api/entries/<id>` | Delete entry and attachments |
 | POST | `/api/entries/delete` | Bulk delete `{"ids":["…"]}` |
@@ -71,8 +71,8 @@ code/text; rendered HTML is a separate response field.
 
 ## Agent uploads
 
-With `TRANSFER_MCP_TOKEN` set, four more endpoints serve one-time upload tickets issued
-by the MCP tool `prepare_upload`: `POST /api/agent/uploads/init`, `GET …/status`,
-`PUT …/chunk` and `POST …/complete`. They reuse the chunk rules above, authenticate with the
-ticket (header `X-Transfer-Upload-Token`), need `X-Transfer-Request: 1` like every mutation
-and live under one path prefix. Protocol, errors and limits: [MCP](mcp.md).
+The agent upload API is **not** part of the web API. With `TRANSFER_MCP_TOKEN` set, the internal MCP
+listener (`:8102`, reachable only through the mcp-gateway) serves `POST /api/agent/uploads/init`,
+`GET …/status`, `PUT …/chunk?offset=<n>` and `POST …/complete` for one-time tickets issued by the MCP tool
+`prepare_upload`. They need the internal bearer token and the ticket (header `X-Upload-Ticket`) and answer with
+progress in the JSON body. Protocol, errors and limits: [MCP](mcp.md).

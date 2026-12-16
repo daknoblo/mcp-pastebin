@@ -838,7 +838,7 @@ function renderAgent(agent) {
   $("agent-max").max = String(agent.limit / MIB);
   $("agent-max-help").textContent = `Standard ${mibText(agent.default_max_upload)} MiB, Obergrenze ${mibText(agent.limit)} MiB (TRANSFER_MAX_FILE_SIZE). Uploads laufen in ${mibText(agent.chunk_size)}-MiB-Chunks.`;
   $("agent-status").textContent = agent.mcp_enabled
-    ? `MCP ist aktiv.${agent.public_url_set ? "" : " Es fehlt TRANSFER_PUBLIC_URL; ohne sie kann prepare_upload keinen Befehl liefern."}`
+    ? `MCP ist aktiv.${agent.upload_url_set ? "" : " Es fehlt TRANSFER_AGENT_UPLOAD_URL; ohne sie kann prepare_upload keinen Befehl liefern."}`
     : "MCP ist ausgeschaltet (TRANSFER_MCP_TOKEN nicht gesetzt). Das Limit wird trotzdem gespeichert.";
 }
 async function saveAgentLimit(bytes) {

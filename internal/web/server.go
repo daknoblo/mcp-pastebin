@@ -112,9 +112,6 @@ func New(s *store.Store, cfg config.Config, log *slog.Logger, opts ...Option) (h
 	mux.HandleFunc("POST /api/settings/ai/deployments", srv.refreshDeployments)
 	mux.HandleFunc("GET /api/settings/agent", srv.getAgentSettings)
 	mux.HandleFunc("PUT /api/settings/agent", srv.putAgentSettings)
-	if cfg.MCPEnabled {
-		srv.agentRoutes(mux)
-	}
 	mux.HandleFunc("POST /api/title", srv.title)
 	mux.HandleFunc("GET /raw/{id}", srv.raw)
 	mux.HandleFunc("GET /download/{id}", srv.download)

@@ -16,7 +16,6 @@ import (
 	"github.com/daknoblo/transfer/internal/agent"
 	"github.com/daknoblo/transfer/internal/config"
 	"github.com/daknoblo/transfer/internal/store"
-	"github.com/daknoblo/transfer/internal/web"
 )
 
 const (
@@ -24,8 +23,8 @@ const (
 	cfSecret = "cf-secret-0123456789abcdef"
 )
 
-// accessRecorder stands in for Cloudflare Access: it records which requests
-// carried the service-token headers.
+// accessRecorder stands in for Cloudflare Access in front of the gateway: it
+// records which requests carried the service-token headers.
 type accessRecorder struct {
 	next http.Handler
 	mu   sync.Mutex
@@ -65,18 +64,16 @@ func TestAgentFlowEndToEnd(t *testing.T) {
 	logs := &lockedBuffer{}
 	log := slog.New(slog.NewJSONHandler(logs, nil))
 	svc := agent.New(s, cfg, log)
-	webHandler, err := web.New(s, cfg, log, web.WithAgent(svc))
-	if err != nil {
-		t.Fatal(err)
-	}
-	access := &accessRecorder{next: webHandler}
+	internal := httptest.NewUnstartedServer(nil)
+	access := &accessRecorder{next: gatewayProxy("http://"+internal.Listener.Addr().String(), cfg.MCPToken)}
 	public := httptest.NewServer(access)
 	t.Cleanup(public.Close)
-	cfg.PublicURL = public.URL
+	cfg.AgentUploadURL = public.URL + "/upload/transfer"
 
 	e := &env{t: t, store: s, agent: svc, cfg: cfg, log: logs, now: time.Now()}
 	e.handler = New(Options{Store: s, Agent: svc, Config: cfg, Log: log})
-	internal := httptest.NewServer(e.handler)
+	internal.Config.Handler = e.handler
+	internal.Start()
 	t.Cleanup(internal.Close)
 	e.url = internal.URL + "/mcp"
 	session := e.session()
@@ -113,7 +110,7 @@ func TestAgentFlowEndToEnd(t *testing.T) {
 	if err := os.WriteFile(file, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	env := append(os.Environ(), "TRANSFER_CF_CLIENT_ID="+cfID, "TRANSFER_CF_CLIENT_SECRET="+cfSecret)
+	env := append(os.Environ(), "MCP_GATEWAY_CF_CLIENT_ID="+cfID, "MCP_GATEWAY_CF_CLIENT_SECRET="+cfSecret)
 
 	check := func(t *testing.T, name, title string) {
 		t.Helper()
@@ -160,7 +157,7 @@ func TestAgentFlowEndToEnd(t *testing.T) {
 		out := prepare("fortgesetzt.bin")
 		script := strings.ReplaceAll(out.CurlScript, "<PFAD-ZUR-DATEI>", file)
 		// First half of the work: the init call and the first chunk only.
-		partial := script[:strings.Index(script, "O=0")] + "O=0\nOFF=0\ndd if=\"$FILE\" bs=1048576 skip=0 count=50 2>/dev/null | up -X PUT -H 'Expect:' -H \"Upload-Offset: 0\" --data-binary @- \"$URL/api/agent/uploads/chunk\" >/dev/null\n"
+		partial := script[:strings.Index(script, "O=0")] + "O=0\nOFF=0\ndd if=\"$FILE\" bs=1048576 skip=0 count=50 2>/dev/null | up -X PUT -H 'Expect:' --data-binary @- \"$URL/chunk?offset=0\" >/dev/null\n"
 		cmd := exec.Command("sh", "-c", partial)
 		cmd.Env = env
 		if b, err := cmd.CombinedOutput(); err != nil {

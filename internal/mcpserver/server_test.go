@@ -56,7 +56,7 @@ func baseConfig() config.Config {
 		MaxFileSize: config.DefaultMaxFileSize, MCPEnabled: true, MCPToken: testToken, MCPMaxBytes: config.DefaultMCPMaxBytes,
 		MCPMaxBodyBytes: config.DefaultMCPMaxBodyBytes,
 		MCPHosts:        []string{"transfer", "localhost", "127.0.0.1", "::1"}, MCPRatePerMinute: 1000, UploadTokenTTL: 30 * time.Minute,
-		PublicURL: "https://transfer-cloud.example",
+		AgentUploadURL: "https://mcp-gateway.example/upload/transfer",
 	}
 }
 
@@ -682,12 +682,12 @@ func TestPrepareUpload(t *testing.T) {
 		!out.TokenExpires.Equal(e.now.Add(30*time.Minute)) {
 		t.Fatalf("ticket: %#v", out)
 	}
-	for _, part := range []string{"https://transfer-cloud.example", out.Token, "$TRANSFER_CF_CLIENT_ID", "$TRANSFER_CF_CLIENT_SECRET", "/api/agent/uploads/init", "/chunk", "/complete", "SIZE=104857600", "CS=52428800"} {
+	for _, part := range []string{"URL='https://mcp-gateway.example/upload/transfer'", "TICKET='" + out.Token + "'", "X-Upload-Ticket: $TICKET", "CF-Access-Client-Id: $MCP_GATEWAY_CF_CLIENT_ID", "CF-Access-Client-Secret: $MCP_GATEWAY_CF_CLIENT_SECRET", "$URL/init", "$URL/chunk?offset=$O", "$URL/complete", "SIZE=104857600", "CS=52428800"} {
 		if !strings.Contains(out.CurlScript, part) {
 			t.Errorf("curl script lacks %q:\n%s", part, out.CurlScript)
 		}
 	}
-	if !strings.Contains(out.Instructions, "TRANSFER_CF_CLIENT_ID") || !strings.Contains(out.CurlScript, "FILE='<PFAD-ZUR-DATEI>'") || !strings.Contains(out.Instructions, "<PFAD-ZUR-DATEI>") {
+	if !strings.Contains(out.Instructions, "MCP_GATEWAY_CF_CLIENT_ID") || !strings.Contains(out.CurlScript, "FILE='<PFAD-ZUR-DATEI>'") || !strings.Contains(out.Instructions, "<PFAD-ZUR-DATEI>") {
 		t.Fatalf("instructions: %q", out.Instructions)
 	}
 	if strings.Contains(out.CurlScript+out.Instructions, "transfer-cli") {
@@ -752,14 +752,14 @@ func call2(s *mcp.ClientSession, tool string, args map[string]any) string {
 	return ""
 }
 
-func TestPrepareUploadNeedsPublicURL(t *testing.T) {
-	e := newEnv(t, func(c *config.Config) { c.PublicURL = "" })
+func TestPrepareUploadNeedsGatewayUploadURL(t *testing.T) {
+	e := newEnv(t, func(c *config.Config) { c.AgentUploadURL = "" })
 	msg := callTool(t, e.session(), "prepare_upload", map[string]any{"filename": "a", "size": 1}, nil)
-	if !strings.Contains(msg, "TRANSFER_PUBLIC_URL") {
+	if !strings.Contains(msg, "Upload über das Gateway nicht eingerichtet") || !strings.Contains(msg, "TRANSFER_AGENT_UPLOAD_URL") {
 		t.Fatalf("message: %q", msg)
 	}
 	if e.agent.Open() != 0 {
-		t.Fatal("a ticket was issued without a public URL")
+		t.Fatal("a ticket was issued without an upload URL")
 	}
 }
 

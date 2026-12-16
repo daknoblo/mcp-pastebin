@@ -54,7 +54,7 @@ write through `store.Create`. Tool names have no namespace; the mcp-gateway pref
 
 File contents never pass through MCP. `internal/agent` issues one-time upload tickets
 (256-bit random, only the SHA-256 hash is kept in memory, bound to name, size, group and
-expiry) and the web server redeems them on `/api/agent/uploads/…`. An upload creates a
+expiry) and the internal MCP listener (`:8102`) redeems them on `/api/agent/uploads/…`, reached through the mcp-gateway only (the web port has no upload API). An upload creates a
 *pending* entry; completing it clears the mark. Pending entries without a live ticket are
 swept (also at startup, since tickets are not persisted). The limit for this path is an
 encrypted setting (`setting:agent`), capped by `TRANSFER_MAX_FILE_SIZE`. See [MCP](mcp.md).
