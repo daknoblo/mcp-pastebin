@@ -456,7 +456,7 @@ func (s *server) registerTools(srv *mcp.Server) {
 		Description: `Bereitet den Upload einer größeren lokalen Datei vor (bis zum Limit aus den Einstellungen, Standard 100 MiB); der Dateiinhalt geht nie durch MCP. ` +
 			`Prüft Name, Größe und Gruppe und liefert ein Einmal-Ticket (30 Minuten gültig) mit einem fertigen Shell-Skript (curl_script), das nur sh, curl und dd braucht und in 50-MiB-Chunks hochlädt. ` +
 			`Gib den lokalen Pfad als path an, speichere curl_script als Datei und führe es mit sh auf dem Gerät des Benutzers aus; bei Abbruch dasselbe Skript erneut ausführen (es setzt fort). ` +
-			`Der Zugang über Cloudflare Access kommt aus den Umgebungsvariablen TRANSFER_CF_CLIENT_ID und TRANSFER_CF_CLIENT_SECRET des Geräts; gib sie nie aus. Lädt selbst nichts hoch. Kleine Dateien bis ` + size(s.inlineLimit()) + ` lädt upload_file direkt hoch.`,
+			`Der Upload läuft über das mcp-gateway; der Zugang über Cloudflare Access kommt aus den Umgebungsvariablen MCP_GATEWAY_CF_CLIENT_ID und MCP_GATEWAY_CF_CLIENT_SECRET des Geräts; gib sie nie aus. Lädt selbst nichts hoch. Kleine Dateien bis ` + size(s.inlineLimit()) + ` lädt upload_file direkt hoch.`,
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: &no, OpenWorldHint: &no},
 	}, instrument(s, "prepare_upload", func(_ context.Context, in PrepareInput, c *call) (PrepareOutput, error) {
 		return s.prepareUpload(in, c)
@@ -510,8 +510,8 @@ func (s *server) create(in CreateInput, c *call) (CreateOutput, error) {
 }
 
 func (s *server) prepareUpload(in PrepareInput, c *call) (PrepareOutput, error) {
-	if s.cfg.PublicURL == "" {
-		return PrepareOutput{}, userError("TRANSFER_PUBLIC_URL ist nicht gesetzt; der Owner muss die öffentliche URL von transfer konfigurieren, damit ein Upload-Befehl entstehen kann")
+	if s.cfg.AgentUploadURL == "" {
+		return PrepareOutput{}, userError("Upload über das Gateway nicht eingerichtet: Der Owner muss TRANSFER_AGENT_UPLOAD_URL setzen (Upload-Route des mcp-gateway für dieses Backend). Kleine Dateien gehen weiterhin mit upload_file")
 	}
 	expires, err := ParseExpires(in.Expires, s.now())
 	if err != nil {
@@ -527,10 +527,10 @@ func (s *server) prepareUpload(in PrepareInput, c *call) (PrepareOutput, error) 
 	c.bytes = int(in.Size)
 	return PrepareOutput{
 		Token: t.Token, TokenExpires: t.Deadline.UTC(), MaxUploadBytes: t.MaxUpload, ChunkBytes: config.ChunkSize, Group: t.GroupName,
-		CurlScript: agent.CurlScript(s.cfg.PublicURL, t.Token, in.Filename, in.Size, in.Path),
+		CurlScript: agent.CurlScript(s.cfg.AgentUploadURL, t.Token, in.Filename, in.Size, in.Path),
 		Instructions: "Speichere curl_script als Datei und führe es auf dem Gerät des Benutzers mit sh aus" + pathHint(in.Path) + ". " +
 			"Es braucht nur sh, curl und dd und lädt die Datei (genau " + strconv.Itoa(int(in.Size)) + " Bytes) in 50-MiB-Chunks hoch. Das Ticket gilt für genau einen Upload; bei Abbruch dasselbe Skript erneut ausführen, es setzt fort. " +
-			"Cloudflare-Zugang aus TRANSFER_CF_CLIENT_ID und TRANSFER_CF_CLIENT_SECRET der Umgebung; diese Werte nie ausgeben. Danach ist der Eintrag unter /entry/<id> zu finden.",
+			"Der Upload läuft über das mcp-gateway; Cloudflare-Zugang aus MCP_GATEWAY_CF_CLIENT_ID und MCP_GATEWAY_CF_CLIENT_SECRET der Umgebung (die Werte aus der MCP-Client-Konfiguration des Gateways); diese Werte nie ausgeben. Danach ist der Eintrag unter /entry/<id> zu finden.",
 	}, nil
 }
 

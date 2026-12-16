@@ -26,6 +26,9 @@ const (
 	// DefaultMCPMaxBodyBytes matches the request limit of the mcp-gateway.
 	DefaultMCPMaxBodyBytes = 8 << 20
 	maxMCPMaxBodyBytes     = 64 << 20
+	// AgentUploadMaxBody caps requests to the agent upload API on the MCP
+	// listener: one 50 MiB chunk plus headroom. MCP bodies keep their own limit.
+	AgentUploadMaxBody = 64 << 20
 	// MCPBodyOverhead is what a request keeps free for the JSON-RPC envelope
 	// and the other tool arguments.
 	MCPBodyOverhead = 64 << 10
@@ -55,8 +58,10 @@ type Config struct {
 	MCPReadOnly      bool
 	MCPHosts         []string
 	MCPRatePerMinute int
-	PublicURL        string
-	UploadTokenTTL   time.Duration
+	// AgentUploadURL is the base URL of the upload route on the mcp-gateway; the
+	// curl script from prepare_upload appends /init, /status, /chunk and /complete.
+	AgentUploadURL string
+	UploadTokenTTL time.Duration
 
 	// Azure holds the optional Foundry service principal (same variables as ai-ui).
 	// Values are checked where they are used, so a mistake disables AI titles and
@@ -191,13 +196,13 @@ func (c *Config) loadMCP() error {
 			return errors.New("TRANSFER_MCP_HOSTS darf nicht leer sein")
 		}
 	}
-	if value := strings.TrimSpace(os.Getenv("TRANSFER_PUBLIC_URL")); value != "" {
+	if value := strings.TrimSpace(os.Getenv("TRANSFER_AGENT_UPLOAD_URL")); value != "" {
 		u, err := url.Parse(value)
 		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.Hostname() == "" ||
 			u.User != nil || u.RawQuery != "" || u.Fragment != "" || strings.Contains(value, "?") || strings.Contains(value, "#") {
-			return errors.New("TRANSFER_PUBLIC_URL muss eine absolute http(s)-URL ohne Zugangsdaten, Query und Fragment sein, z. B. https://transfer-cloud.ddf6.de")
+			return errors.New("TRANSFER_AGENT_UPLOAD_URL muss eine absolute http(s)-URL ohne Zugangsdaten, Query und Fragment sein, z. B. https://mcp-gateway-cloud.ddf6.de/upload/transfer")
 		}
-		c.PublicURL = strings.TrimRight(u.String(), "/")
+		c.AgentUploadURL = strings.TrimRight(u.String(), "/")
 	}
 	return nil
 }

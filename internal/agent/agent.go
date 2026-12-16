@@ -25,8 +25,9 @@ import (
 const (
 	// SettingName is the encrypted application setting that holds the limit.
 	SettingName = "agent"
-	TokenHeader = "X-Transfer-Upload-Token"
-	TokenPrefix = "tu_"
+	// TicketHeader carries the one-time ticket; it is one of the few request headers the gateway forwards.
+	TicketHeader = "X-Upload-Ticket"
+	TokenPrefix  = "tu_"
 
 	maxTickets     = 50
 	maxFailures    = 10

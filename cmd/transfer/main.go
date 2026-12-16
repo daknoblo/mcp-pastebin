@@ -165,7 +165,7 @@ func run(log *slog.Logger) (result error) {
 	}()
 	log.Info("Transfer gestartet", "version", version.Version, "addr", cfg.Addr)
 	if cfg.MCPEnabled {
-		log.Info("MCP aktiv", "addr", cfg.MCPAddr, "path", "/mcp", "readonly", cfg.MCPReadOnly, "public_url_set", cfg.PublicURL != "")
+		log.Info("MCP aktiv", "addr", cfg.MCPAddr, "path", "/mcp", "readonly", cfg.MCPReadOnly, "agent_upload_url_set", cfg.AgentUploadURL != "")
 	}
 	results := make(chan error, len(servers))
 	for _, server := range servers {

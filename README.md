@@ -191,11 +191,12 @@ veröffentlichten Listener** (`:8102`, Pfad `/mcp`, zustandslos, offizielles Go-
   und in die Protokolle des Clients.
 - Kleine Dateien (bis ca. 6 MiB, abgeleitet aus `TRANSFER_MCP_MAX_BODY_BYTES`, Standard 8 MiB wie im Gateway) lädt `transfer_upload_file` direkt hoch (Text oder base64 im Aufruf). Schreiben (`create`, `upload_file`) begrenzt zusätzlich das Ausgabelimit des Modells.
   Größere Dateien gehen **nicht** durch MCP: `transfer_prepare_upload` liefert ein Einmal-Ticket (30 min)
-  und ein fertiges curl-Skript (nur `curl` nötig, nichts zu installieren); der Upload läuft in
-  50-MiB-Chunks über `TRANSFER_PUBLIC_URL` hinter Cloudflare Access (Service-Token aus
-  `TRANSFER_CF_CLIENT_ID` / `TRANSFER_CF_CLIENT_SECRET` auf dem Gerät). Limit standard 100 MiB,
-  in den Einstellungen änderbar.
-- Compose braucht nur `TRANSFER_MCP_TOKEN` und `TRANSFER_PUBLIC_URL` in der `.env`; Port 8102 bleibt unveröffentlicht.
+  und ein fertiges curl-Skript (nur `sh`, `curl` und `dd` nötig, nichts zu installieren); der Upload läuft in
+  50-MiB-Chunks **über das mcp-gateway** (`TRANSFER_AGENT_UPLOAD_URL`, z. B.
+  `https://mcp-gateway-cloud.ddf6.de/upload/transfer`) mit dem vorhandenen Cloudflare-Service-Token des Gateways
+  (`MCP_GATEWAY_CF_CLIENT_ID` / `MCP_GATEWAY_CF_CLIENT_SECRET` auf dem Gerät). Die Upload-API gibt es nur auf dem
+  internen Listener `:8102`, nicht auf dem Web-Port. Limit standard 100 MiB, in den Einstellungen änderbar.
+- Compose braucht nur `TRANSFER_MCP_TOKEN` und `TRANSFER_AGENT_UPLOAD_URL` in der `.env`; Port 8102 bleibt unveröffentlicht.
 
 Alle Tools, Limits, Sicherheitsmodell, Gateway-Eintrag und Owner-Schritte: [docs/mcp.md](docs/mcp.md).
 

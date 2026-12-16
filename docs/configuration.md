@@ -21,7 +21,7 @@ mode. The Compose example sets only the required passphrase from `.env`.
 | `TRANSFER_MCP_READONLY` | `0` | app default | `1` removes the write tools `create`, `upload_file` and `prepare_upload`. |
 | `TRANSFER_MCP_RATE_LIMIT` | `120` | app default | MCP requests per minute across all clients. |
 | `TRANSFER_MCP_HOSTS` | `transfer,localhost,127.0.0.1,::1` | app default | Allowed `Host` (and `Origin`) names without port, comma-separated. |
-| `TRANSFER_PUBLIC_URL` | unset | unset | Public base URL (e.g. `https://transfer-cloud.ddf6.de`) used to build agent upload commands; absolute `http(s)` URL without credentials, query or fragment. |
+| `TRANSFER_AGENT_UPLOAD_URL` | unset | unset | Base URL of the mcp-gateway upload route for this backend (e.g. `https://mcp-gateway-cloud.ddf6.de/upload/transfer`), used to build the curl script of `prepare_upload`; absolute `http(s)` URL without credentials, query or fragment. Without it `prepare_upload` reports that gateway upload is not set up. |
 | `TRANSFER_UPLOAD_TOKEN_TTL` | `30m` | app default | Lifetime of an agent upload ticket; each accepted chunk extends it by this time. Minimum `1s`. |
 | `AZURE_RESOURCE_ID` | unset | unset | Optional. Resource ID of an Azure AI Foundry / Azure OpenAI account (`/subscriptions/…/providers/Microsoft.CognitiveServices/accounts/NAME`). **Enables Foundry mode** for AI titles (same variables as ai-ui); then the manual endpoint/API-key fields are unused. |
 | `AZURE_TENANT_ID` | unset | unset | Tenant of the service principal; required in Foundry mode. |

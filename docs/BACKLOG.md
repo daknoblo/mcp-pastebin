@@ -1,6 +1,6 @@
 # Backlog – transfer
 
-Stand: 2026-12-15 · Status: MVP und Betriebsgrundlage fertig, Epic „Organisation & Komfort“ umgesetzt (PR #13), Epic „transfer über MCP“ umgesetzt (PR #15; offen: Owner-Schritte O-1 … O-4, T-47, T-48), Nachbesserung „Gruppen-„+“ und KI über Foundry“ in PR #16, Nachbesserung „Formular-Zeile, Sprache, Seitenbreite“ in PR #18, zwei kleine Rückfragen offen
+Stand: 2026-12-16 · Status: MVP und Betriebsgrundlage fertig, Epic „Organisation & Komfort“ umgesetzt (PR #13), Epic „transfer über MCP“ umgesetzt (PR #15; offen: Owner-Schritte O-2 … O-4, T-47, T-48), Nachbesserung „Gruppen-„+“ und KI über Foundry“ in PR #16, Nachbesserung „Formular-Zeile, Sprache, Seitenbreite“ in PR #18, zwei kleine Rückfragen offen
 
 ## Ziel
 
@@ -45,11 +45,11 @@ Cloudflare (Access) und Traefik.
 | E12 | MCP: Endpunkt | Im **selben Binary**, **zweiter, nicht veröffentlichter Listener** (`:8102`, Pfad `/mcp`), getrennt von der Web-Oberfläche. Zustandslos, Go-SDK v1.9.x, eigenes Bearer-Token `TRANSFER_MCP_TOKEN`; ohne Token ist MCP aus. |
 | E13 | MCP: Rechte | Agenten dürfen **lesen und schreiben**: `create` für Text/Code/Markdown mit Gruppe und Ablauf, dazu Datei-Upload (E15). `delete` und `update` gibt es über MCP **nicht**; Löschen bleibt in der Web-Oberfläche (siehe „Später“). |
 | E14 | MCP: Texte | Lesen und Anlegen von Text nur bis 4 MiB (`TRANSFER_MCP_MAX_BYTES`, ursprünglich 256 KiB; 1 Mio. Token Kontext ≈ 4 MB), weil Inhalte im Klartext in den Modell-Kontext gehen; das Gateway erlaubt 8 MiB je Request und 30 s je Aufruf (T-96). Größeres läuft als Datei. |
-| E15 | Datei-Upload für Agenten | Nur über MCP, nichts zu installieren (E19). Kleine Dateien bis ca. 6 MiB (ursprünglich 512 KiB) lädt `transfer_upload_file` direkt (Text oder Base64 im Aufruf; Grenze aus dem Body-Limit abgeleitet, T-96). Größere Dateien gehen **nicht** durch MCP: `transfer_prepare_upload` prüft Name, Größe und Gruppe und liefert ein Einmal-Ticket plus fertiges **curl-Skript**, das in 50-MiB-Chunks über den öffentlichen Hostnamen hochlädt. Maximale Größe zunächst **100 MiB**, **in den Einstellungen der Web-Oberfläche** änderbar; gilt für beide Wege. |
+| E15 | Datei-Upload für Agenten | Nur über MCP, nichts zu installieren (E19). Kleine Dateien bis ca. 6 MiB (ursprünglich 512 KiB) lädt `transfer_upload_file` direkt (Text oder Base64 im Aufruf; Grenze aus dem Body-Limit abgeleitet, T-96). Größere Dateien gehen **nicht** durch MCP: `transfer_prepare_upload` prüft Name, Größe und Gruppe und liefert ein Einmal-Ticket plus fertiges **curl-Skript**, das in 50-MiB-Chunks **über das mcp-gateway** hochlädt (E17). Maximale Größe zunächst **100 MiB**, **in den Einstellungen der Web-Oberfläche** änderbar; gilt für beide Wege. |
 | E16 | MCP: Sichtbarkeit | Alle Agenten sehen alle Einträge, keine Trennung nach Gerät, Client oder Gruppe (wie beim Gateway und mcp-vault). |
-| E17 | Zugang Agenten-Upload | Die Agenten laufen auf den Macs des Owners, also geht der Upload über `transfer-cloud.ddf6.de` hinter Cloudflare Access. Dafür braucht transfer einen **Cloudflare-Access-Service-Token** (wie mcp-gateway) plus das Einmal-Ticket der App. Der Service-Token öffnet den ganzen Hostnamen (siehe Epic). **Owner-Schritt** O-1. |
+| E17 | Zugang Agenten-Upload | Owner 2026-12-16: Der Upload läuft **über das mcp-gateway** (`https://mcp-gateway-cloud.ddf6.de/upload/transfer/…`), nicht über den transfer-Hostnamen. Es kommt kein neues Secret dazu: das Skript nutzt das vorhandene Cloudflare-Service-Token des Gateways (`MCP_GATEWAY_CF_CLIENT_ID` / `_SECRET`), das Gateway setzt das interne Bearer-Token, die Berechtigung pro Datei regelt das Einmal-Ticket. Der transfer-Hostname bekommt kein Service-Token (cloudflare-config bleibt unverändert), die Upload-API gibt es nur auf dem internen Listener `:8102`. Ersetzt die frühere Entscheidung „Service-Token für den ganzen Hostnamen“ (O-1, T-91). |
 | E18 | Reihenfolge | Das MCP-Epic beginnt **nach dem Gruppen-PR** (T-10), damit `group` von Anfang an funktioniert. |
-| E19 | Kein `transfer-cli` | Owner 2026-12-15: transfer wird **nur über MCP** angebunden; kein `transfer-cli` und kein anderes zu installierendes Werkzeug. Das Service-Token darf vorerst den ganzen Hostnamen öffnen (eigener Upload-Hostname später: T-91); `TRANSFER_PUBLIC_URL` bleibt konfigurierbar. |
+| E19 | Kein `transfer-cli` | Owner 2026-12-15: transfer wird **nur über MCP** angebunden; kein `transfer-cli` und kein anderes zu installierendes Werkzeug. Der Upload-Zugang ist in E17 geregelt. |
 
 ## Sicherheit
 
@@ -57,7 +57,7 @@ Cloudflare (Access) und Traefik.
 - Strikte CSP (Skripte nur extern und same-origin), Same-Origin-Schutz und `X-Transfer-Request` für alle ändernden Requests, zufällige 128-Bit-IDs, keine Pfade aus Nutzereingaben.
 - Logs ohne Inhalte, Suchbegriffe, Titel, Dateinamen und Passphrase. `CF-Connecting-IP` nur fürs Log.
 - Das Krypto-Format ist getestet, aber **nicht unabhängig geprüft** (siehe T-81).
-- Für MCP und den Agenten-Upload gelten zusätzliche Regeln, siehe Epic „transfer über MCP“. Der Cloudflare-Service-Token für Agenten öffnet den ganzen Hostnamen (E17).
+- Für MCP und den Agenten-Upload gelten zusätzliche Regeln, siehe Epic „transfer über MCP“. Der Agenten-Upload läuft über das Gateway; der transfer-Hostname bekommt kein Service-Token (E17).
 
 ## Backlog
 
@@ -96,9 +96,10 @@ mcp-gateway  https://mcp-gateway-cloud.ddf6.de/mcp
    ▼
 transfer  http://transfer:8102/mcp      (nur wenn TRANSFER_MCP_TOKEN gesetzt ist)
 
-Dateiinhalt geht NICHT durch MCP:
-Agent ── curl-Skript aus transfer_prepare_upload ──▶ Cloudflare Access (Service-Token)
-        ──▶ https://transfer-cloud.ddf6.de/api/agent/uploads/… ──▶ transfer (:8101 → :8080)
+Dateiinhalt geht NICHT durch MCP, aber über dasselbe Gateway:
+Agent ── curl-Skript aus transfer_prepare_upload ──▶ Cloudflare Access (Service-Token des Gateways)
+        ──▶ https://mcp-gateway-cloud.ddf6.de/upload/transfer/… ──▶ mcp-gateway
+        ──▶ http://transfer:8102/api/agent/uploads/…  (interner Listener)
 ```
 
 #### Einbettung in die MCP-Architektur
@@ -121,8 +122,8 @@ Nach [mcp-gateway](https://github.com/daknoblo/mcp-gateway) (Backlog, README auf
 | Schalter | `TRANSFER_MCP_TOKEN` (oder `_FILE`), ≥ 32 Byte, konstante Zeit. **Ohne Token ist MCP aus** (kein Listener). Zu kurzes Token = Startfehler. `TRANSFER_MCP_READONLY=1` schaltet die Schreib-Tools ab (Standard: an). |
 | Limits | `TRANSFER_MCP_MAX_BYTES` (Standard 4 MiB) für Texte beim Lesen **und** beim Anlegen; `TRANSFER_MCP_MAX_BODY_BYTES` (Standard 8 MiB); Rate-Limit (Standard 120/min); Aufruf-Timeout unter den 30 s des Gateways. |
 | Host/Origin | Erlaubte Hosts konfigurierbar (Standard `transfer`, `localhost`, `127.0.0.1`). |
-| Öffentliche URL | `TRANSFER_PUBLIC_URL` (z. B. `https://transfer-cloud.ddf6.de`, optional): nötig, damit `prepare_upload` fertige Befehle liefern kann. Ohne sie fehlt dem Tool die URL und es meldet das als Fehler. |
-| Compose | Zwei Zeilen mehr in `environment` (`TRANSFER_MCP_TOKEN`, `TRANSFER_PUBLIC_URL`); Port 8102 bleibt unveröffentlicht. |
+| Upload-URL | `TRANSFER_AGENT_UPLOAD_URL` (z. B. `https://mcp-gateway-cloud.ddf6.de/upload/transfer`, optional): Basis-URL der Gateway-Route, aus der `prepare_upload` das Skript baut. Ohne sie meldet das Tool „Upload über das Gateway nicht eingerichtet“ (`upload_file` geht weiter). |
+| Compose | Zwei Zeilen mehr in `environment` (`TRANSFER_MCP_TOKEN`, `TRANSFER_AGENT_UPLOAD_URL`); Port 8102 bleibt unveröffentlicht. |
 
 #### Tools
 
@@ -151,24 +152,24 @@ mit `create` als Text/Code an.
 Ziel: Ein Agent lädt **automatisch** eine Datei hoch und ordnet sie einer Gruppe zu,
 ohne dass der Inhalt durch MCP oder durch den Modell-Kontext läuft. Der Agent läuft
 auf den **Macs des Owners**, nicht auf dem VPS; der Upload geht deshalb über den
-**öffentlichen** Hostnamen (`transfer-cloud.ddf6.de`) hinter Cloudflare Access.
+**Gateway** (`mcp-gateway-cloud.ddf6.de/upload/transfer/…`, hinter Cloudflare Access mit dem Service-Token des Gateways, E17).
 
 Ablauf:
 
 1. Der Agent ruft `transfer_prepare_upload(filename, size, group, expires?)`. transfer prüft Dateiname, Größe gegen das konfigurierte Limit und die Gruppe und legt ein **Upload-Ticket** an.
 2. Das Tool liefert ein fertiges **curl-Skript** (nur `sh`, `curl`, `dd`; auf macOS vorhanden, nichts zu installieren, E19). Kleine Dateien bis ca. 6 MiB gehen stattdessen mit `transfer_upload_file` direkt durch MCP.
-3. Der Agent führt das Skript lokal aus. Es lädt in **50-MiB-Chunks** hoch (unter dem 100-MB-Limit von Cloudflare), mit Wiederaufnahme nach Abbruch. Anmeldung bei Cloudflare über Service-Token aus der Umgebung, nur als Variablen referenziert.
+3. Der Agent führt das Skript lokal aus. Es lädt in **50-MiB-Chunks** hoch (unter dem 100-MB-Limit von Cloudflare), mit Wiederaufnahme nach Abbruch. Anmeldung bei Cloudflare mit dem Service-Token des Gateways aus der Umgebung (`MCP_GATEWAY_CF_CLIENT_ID` / `MCP_GATEWAY_CF_CLIENT_SECRET`), nur als Variablen referenziert.
 4. Der Eintrag (Typ `files`, Titel = Dateiname oder `title`, Gruppe, Ablauf) entsteht beim ersten Chunk-Aufruf; nach `complete` ist das Ticket verbraucht.
 
-**Upload-Ticket:** 256 Bit zufällig, nur der Hash liegt im Speicher des Prozesses (ein Neustart macht Tickets ungültig, der Agent fragt neu an). Standardlaufzeit 30 min (`TRANSFER_UPLOAD_TOKEN_TTL`). Gebunden an Dateiname, Größe, Gruppe und Ablauf; ein Ticket erlaubt genau **einen** Upload. Übertragen im Header `X-Transfer-Upload-Token`, nie in URL oder Log.
+**Upload-Ticket:** 256 Bit zufällig, nur der Hash liegt im Speicher des Prozesses (ein Neustart macht Tickets ungültig, der Agent fragt neu an). Standardlaufzeit 30 min (`TRANSFER_UPLOAD_TOKEN_TTL`). Gebunden an Dateiname, Größe, Gruppe und Ablauf; ein Ticket erlaubt genau **einen** Upload. Übertragen im Header `X-Upload-Ticket`, nie in URL oder Log.
 
-**Endpunkte** (auf dem öffentlichen Listener; ändernde Requests brauchen wie bisher `X-Transfer-Request: 1`, was curl ohne `Origin` problemlos sendet):
+**Endpunkte** (auf dem internen MCP-Listener `:8102`; Pflicht: `Authorization: Bearer <TRANSFER_MCP_TOKEN>`, vom Gateway gesetzt, und `X-Upload-Ticket`. Das Gateway reicht nur `Content-Type`, `Content-Length` und `X-Upload-Ticket` hin und `Content-Type`, `Content-Length`, `Retry-After` zurück: der Offset steht deshalb in der Query, der Fortschritt im JSON-Body):
 
 | Methode | Pfad | Zweck |
 |---|---|---|
 | POST | `/api/agent/uploads/init` | Eintrag und Datei anlegen, liefert Datei-ID, Offset und `chunk_size` |
 | GET | `/api/agent/uploads/status` | Offset zum Fortsetzen |
-| PUT | `/api/agent/uploads/chunk` | genau ein Chunk bei `Upload-Offset` (Logik wie `PUT …/files/<file>`) |
+| PUT | `/api/agent/uploads/chunk?offset=<n>` | genau ein Chunk bei `offset` (Logik wie `PUT …/files/<file>`) |
 | POST | `/api/agent/uploads/complete` | abschließen, Ticket verbrauchen |
 
 Die Endpunkte nutzen die vorhandenen Store-Funktionen (`AddFile`, `Upload`, `Complete`)
@@ -184,13 +185,12 @@ Limit wie der Upload, damit ein Agent nicht unbemerkt Gigabyte zieht.
 **Warum nicht einfach Base64 durch MCP?** 100 MiB wären als Base64 133 MiB, also 133× das
 Request-Limit des Gateways und weit über den 30 s Timeout und jedes Kontextfenster.
 
-**Ehrliche Einordnung des Tokens:** transfer hat keinen Login. Der **Cloudflare-Service-Token
-öffnet den ganzen Hostnamen** (siehe cloudflare-config, `docs/adding-a-site.md`, Abschnitt
-`service_token`), also auch Lesen und Löschen aller Einträge über die Web-API. Das
-Upload-Ticket begrenzt nur den Agenten-Weg (Größe, Gruppe, Dateiname, einmalig) und macht
-ihn prüfbar; es ist **keine** Sicherheitsgrenze gegenüber jemandem, der den Service-Token
-besitzt. Wer den Service-Token schützt (Schlüsselbund, nicht im Repo, nicht in Logs),
-schützt den ganzen Bestand. Engere Variante: Frage 1.
+**Einordnung des Zugangs (E17):** transfer hat keinen Login, und der transfer-Hostname bleibt ohne
+Service-Token. Die Upload-API gibt es nur auf dem internen Listener `:8102`; erreichbar ist sie über
+`/upload/transfer/…` am Gateway, das Cloudflare Access (Service-Token des Gateways) voraussetzt und das interne
+Bearer-Token setzt. Das Upload-Ticket begrenzt den Agenten-Weg (Größe, Gruppe, Dateiname, einmalig) und macht ihn
+prüfbar; es ist keine Sicherheitsgrenze gegenüber dem Besitzer des Gateway-Tokens, der ohnehin alle MCP-Tools
+nutzen darf. Die Web-API (Lesen und Löschen) öffnet dieses Token nicht.
 
 #### Sicherheit (MCP und Agenten-Upload)
 
@@ -199,7 +199,7 @@ schützt den ganzen Bestand. Engere Variante: Frage 1.
 - **Audit-Log:** Zeit, Tool, Eintrags-ID, Ergebnis, Dauer, Bytes – **nie** Titel, Suchbegriffe, Dateinamen, Argumente, Inhalte oder Tokens.
 - **Limits:** Größe je Antwort/Eingabe, Request-Body, Rate-Limit, Timeout; Datei-Limit aus den Einstellungen; Fehlversuche mit falschem Ticket werden gezählt und gedrosselt.
 - **Zugang MCP:** eigenes Bearer-Token (konstante Zeit, ≥ 32 Byte, nie loggen), getrennt vom Gateway-Token der Clients; Port nicht veröffentlicht; Start ohne Token = MCP aus.
-- **Zugang Upload:** Cloudflare Access (Service-Token) **und** Upload-Ticket.
+- **Zugang Upload:** Cloudflare Access (Service-Token des Gateways), Gateway mit internem Bearer-Token **und** Upload-Ticket (E17).
 - **Keine Teilen-Links:** weder MCP noch Tickets erzeugen URLs mit dauerhaftem Zugriffsrecht (E2).
 
 #### Aufteilung
@@ -210,7 +210,7 @@ Epic 3 kann nach T-21 parallel zu Epic 2 laufen.
 
 **Epic 1 – MCP-Grundlage und Lesen (MVP)**
 
-- [x] **T-20** Konfiguration in `internal/config`: `TRANSFER_MCP_TOKEN` (`_FILE`), `TRANSFER_MCP_ADDR` (Standard `:8102`), `TRANSFER_MCP_MAX_BYTES` (262144), `TRANSFER_MCP_READONLY`, `TRANSFER_PUBLIC_URL`; Validierung mit klaren Startfehlern (Token < 32 Byte, ungültige URL); ohne Token kein Listener. Dokumentation in `docs/configuration.md`. [#15](https://github.com/daknoblo/transfer/pull/15)
+- [x] **T-20** Konfiguration in `internal/config`: `TRANSFER_MCP_TOKEN` (`_FILE`), `TRANSFER_MCP_ADDR` (Standard `:8102`), `TRANSFER_MCP_MAX_BYTES` (262144), `TRANSFER_MCP_READONLY`, `TRANSFER_PUBLIC_URL` (später durch `TRANSFER_AGENT_UPLOAD_URL` ersetzt, T-97); Validierung mit klaren Startfehlern (Token < 32 Byte, ungültige URL); ohne Token kein Listener. Dokumentation in `docs/configuration.md`. [#15](https://github.com/daknoblo/transfer/pull/15)
 - [x] **T-21** MCP-Server im Binary (`internal/mcp`): go-sdk v1.9.x gepinnt, Streamable HTTP zustandslos, zweiter Listener, Pfad `/mcp`, Bearer-Prüfung in konstanter Zeit, Host-/Origin-Prüfung, Body- und Rate-Limit, Timeouts; sauberes Herunterfahren zusammen mit dem Haupt-Listener. [#15](https://github.com/daknoblo/transfer/pull/15)
 - [x] **T-22** Lese-Tools `search`, `list`, `list_groups`, `get` (byte-genau, `truncated`), Annotationen `readOnlyHint`, deutsche Tool-Beschreibungen mit Klartext-Hinweis. [#15](https://github.com/daknoblo/transfer/pull/15)
 - [x] **T-23** Audit-Log ohne Inhalte (siehe Sicherheit), JSON-Log wie das übrige Logging. [#15](https://github.com/daknoblo/transfer/pull/15)
@@ -225,7 +225,7 @@ Epic 3 kann nach T-21 parallel zu Epic 2 laufen.
 
 - [x] **T-40** Einstellung „Maximale Dateigröße für Agenten-Uploads“ in der Web-Oberfläche (Standard 100 MiB, Obergrenze `TRANSFER_MAX_FILE_SIZE`, Anzeige in MB/MiB), im Einstellungs-Speicher; Lesezugriff für den MCP-Teil. [#15](https://github.com/daknoblo/transfer/pull/15)
 - [x] **T-41** Upload-Tickets im Server (`internal/web` oder `internal/agent`): Erzeugen, Hash im Speicher, TTL (`TRANSFER_UPLOAD_TOKEN_TTL`, Standard 30 min), einmalig, Bindung an Name/Größe/Gruppe/Ablauf, Drosselung bei Fehlversuchen; Endpunkte `init`/`status`/`chunk`/`complete` unter `/api/agent/uploads/…` auf Basis von `AddFile`/`Upload`/`Complete`. [#15](https://github.com/daknoblo/transfer/pull/15)
-- [x] **T-42** Tool `prepare_upload`: prüft Dateiname (ohne Pfad, ≤ 1024 Byte), Größe gegen T-40 und Gruppe; liefert Ticket, Ablaufzeit und curl-Skript; Fehler mit klaren deutschen Meldungen (Limit, Gruppe unbekannt, `TRANSFER_PUBLIC_URL` fehlt). [#15](https://github.com/daknoblo/transfer/pull/15)
+- [x] **T-42** Tool `prepare_upload`: prüft Dateiname (ohne Pfad, ≤ 1024 Byte), Größe gegen T-40 und Gruppe; liefert Ticket, Ablaufzeit und curl-Skript; Fehler mit klaren deutschen Meldungen (Limit, Gruppe unbekannt, `TRANSFER_PUBLIC_URL` fehlt, später „Upload über das Gateway nicht eingerichtet“, T-97). [#15](https://github.com/daknoblo/transfer/pull/15)
 - [~] **T-43** ~~`cmd/transfer-cli`~~ **gestrichen** (Entscheidung des Owners, E19: nur MCP, nichts installieren). Ersatz: `transfer_upload_file` (kleine Dateien direkt) und das curl-Skript.
 - [x] **T-44** curl-Skript in `prepare_upload` (nur `sh`, `curl`, `dd`; setzt nach Abbruch fort; Cloudflare-Header nur als Variablen); E2E-Test gegen Testserver und Container. [#15](https://github.com/daknoblo/transfer/pull/15)
 - [x] **T-45** Aufräumen: Agenten-Uploads, deren Ticket abgelaufen ist, ohne `complete` werden samt Eintrag gelöscht; Audit ohne Dateinamen. [#15](https://github.com/daknoblo/transfer/pull/15)
@@ -235,7 +235,7 @@ Epic 3 kann nach T-21 parallel zu Epic 2 laufen.
 
 **Epic 4 – Gateway, Doku, Client**
 
-- [x] **T-50** Compose-Beispiel: `TRANSFER_MCP_TOKEN` und `TRANSFER_PUBLIC_URL` in `environment`, Port 8102 bewusst nicht veröffentlicht; `.env`-Hinweis. [#15](https://github.com/daknoblo/transfer/pull/15)
+- [x] **T-50** Compose-Beispiel: `TRANSFER_MCP_TOKEN` und `TRANSFER_PUBLIC_URL` (später `TRANSFER_AGENT_UPLOAD_URL`, T-97) in `environment`, Port 8102 bewusst nicht veröffentlicht; `.env`-Hinweis. [#15](https://github.com/daknoblo/transfer/pull/15)
 - [ ] **T-51** *(Owner, Anleitung in `docs/mcp.md`)* Backend im Gateway eintragen (Admin-Oberfläche): Namensraum `transfer`, URL `http://transfer:8102/mcp`, internes Token = `TRANSFER_MCP_TOKEN`.
 - [x] **T-52** Gateway-Limits prüfen: Body 1 MiB und 30 s genügen für alle Tools (keine Dateiinhalte); nichts anheben. [#15](https://github.com/daknoblo/transfer/pull/15)
 - [x] **T-53** `docs/mcp.md` und README-Abschnitt (Deutsch): Tools, Konfiguration, Sicherheitsmodell inkl. Klartext im Modell-Kontext und Reichweite des Service-Tokens, Client-Beispiel für `~/.copilot/mcp-config.json` (Gateway mit den drei Headern, Tools heißen `transfer_…`), Umgebung für `transfer-cli`, Upload-Ablauf. [#15](https://github.com/daknoblo/transfer/pull/15)
@@ -244,17 +244,16 @@ Epic 3 kann nach T-21 parallel zu Epic 2 laufen.
 
 #### Owner-Schritte (außerhalb des Repos)
 
-- [ ] **O-1** **Cloudflare:** In cloudflare-config den Eintrag `transfer` (Subdomain `transfer-cloud`, Origin `http://127.0.0.1:8101`) in `infra/sites.auto.tfvars` um `service_token = true` ergänzen (optional `service_token_duration`, Standard `8760h` = 1 Jahr), anwenden. Client-ID und -Secret stehen **nur einmal** im Terraform-Output `service_tokens`; sofort sichern.
-- [ ] **O-2** Service-Token auf den Macs ablegen (Schlüsselbund bzw. Umgebung `TRANSFER_CF_CLIENT_ID` / `TRANSFER_CF_CLIENT_SECRET`), nicht ins Repo. Ablauf nach einem Jahr vormerken.
-- [ ] **O-3** Auf dem VPS in `.env`: `TRANSFER_MCP_TOKEN` (`openssl rand -hex 32`) und `TRANSFER_PUBLIC_URL=https://transfer-cloud.ddf6.de`.
-- [ ] **O-4** Backend im Gateway eintragen (T-51) und die Clients wie gehabt über das Gateway verwenden; die Datei-Uploads brauchen zusätzlich O-1/O-2.
+- [~] **O-1** ~~Cloudflare-Service-Token für den transfer-Hostnamen~~ **entfällt** (E17: der Upload läuft über das Gateway, cloudflare-config bleibt unverändert).
+- [ ] **O-2** `MCP_GATEWAY_CF_CLIENT_ID` und `MCP_GATEWAY_CF_CLIENT_SECRET` auf den Macs setzen (dieselben Werte wie `CF-Access-Client-Id` / `-Secret` in der MCP-Client-Konfiguration des Gateways; Schlüsselbund bzw. Umgebung, nicht ins Repo). Kein neues Secret.
+- [ ] **O-3** Auf dem VPS in `.env`: `TRANSFER_MCP_TOKEN` (`openssl rand -hex 32`) und `TRANSFER_AGENT_UPLOAD_URL=https://mcp-gateway-cloud.ddf6.de/upload/transfer`.
+- [ ] **O-4** Backend im Gateway eintragen (T-51) und die Clients wie gehabt über das Gateway verwenden; dabei „Upload-Weiterleitung (URL)“ = `http://transfer:8102/api/agent/uploads` setzen und prüfen, dass Cloudflare Access `/upload/*` mit dem Service-Token zulässt. Die Datei-Uploads brauchen zusätzlich O-2.
 
 #### Offene Fragen an den Owner (mit Empfehlung)
 
 Die sechs ursprünglichen MCP-Fragen sind beantwortet (E11–E18). Neu aus der Ausarbeitung:
 
-1. **Service-Token auf den ganzen Hostnamen oder enger?** *(Owner: vorerst ganzer Hostname, eigener Upload-Hostname später, T-91.)*
-   Der Cloudflare-Service-Token öffnet **alles** an `transfer-cloud.ddf6.de`, nicht nur den Upload (kein Login in der App). Empfehlung: **für den Start ja** (wie beim mcp-gateway, einfach, Token im Schlüsselbund). Wenn das zu weit geht, später ein **eigener Upload-Hostname** mit eigenem Listener, der nur `/api/agent/…` bedient (T-91); der Token öffnet dann nur den Agenten-Weg.
+1. ~~Service-Token auf den ganzen Hostnamen oder enger?~~ **Entschieden (E17, 2026-12-16):** weder noch. Der Upload läuft über das Gateway; der transfer-Hostname bekommt kein Service-Token.
 2. ~~Wie kommt `transfer-cli` auf die Macs?~~ **Entschieden (E19):** gar nicht; transfer wird nur über MCP angebunden, große Uploads laufen mit `curl`.
 
 ### Nachbesserung „Gruppen-„+“ und KI über Foundry“ ([#16](https://github.com/daknoblo/transfer/pull/16))
@@ -284,6 +283,10 @@ Die sechs ursprünglichen MCP-Fragen sind beantwortet (E11–E18). Neu aus der A
 
 - [x] **T-96** Limits für Modelle mit 1 Mio. Token Kontext (≈ 4 MB Text): `TRANSFER_MCP_MAX_BYTES` Standard 4 MiB (Maximum 16 MiB), neu `TRANSFER_MCP_MAX_BODY_BYTES` (Standard 8 MiB wie im Gateway; Start bricht ab, wenn es kleiner als MAX_BYTES + 64 KiB ist), `upload_file`-Grenze daraus abgeleitet (6 242 304 Bytes bei 8 MiB), `create` höchstens 10 MiB (Eintragslimit). Timeout 25 s bleibt (Messung: unter 1 s), `search`/`list` unverändert (nur Zusammenfassungen). Tests und Doku angepasst.
 
+### Nachbesserung „Agenten-Upload über das mcp-gateway“
+
+- [x] **T-97** Agenten-Upload über das Gateway (E17): Upload-API (`init`/`status`/`chunk`/`complete`) zusätzlich auf dem internen MCP-Listener `:8102` unter `/api/agent/uploads/…` mit Pflicht `Authorization: Bearer <TRANSFER_MCP_TOKEN>` und `X-Upload-Ticket`, Host-Prüfung wie bei `/mcp`, eigenes Body-Limit (64 MiB), Chunk-Offset in der Query und Fortschritt im JSON-Body (das Gateway reicht nur `Content-Type`, `Content-Length` und `Retry-After` zurück). Die Route auf dem Web-Port ist **entfernt** (nur ein Weg). `prepare_upload` baut das curl-Skript aus `TRANSFER_AGENT_UPLOAD_URL` (ersetzt `TRANSFER_PUBLIC_URL`, die sonst nirgends gebraucht wurde); Skript mit `MCP_GATEWAY_CF_CLIENT_ID` / `_SECRET`, bricht ohne sie verständlich ab. Ohne die Variable meldet `prepare_upload` „Upload über das Gateway nicht eingerichtet“. Tests: interne API, Skript, Container-Smoke mit Reverse-Proxy als Gateway-Nachbildung.
+
 ### Später
 
 - [ ] **T-80** Passphrase-Rotation bzw. Migration (Export/Import); fehlt bewusst im MVP, Passphrase-Wechsel per Umgebung rotiert **nicht**.
@@ -295,17 +298,17 @@ Die sechs ursprünglichen MCP-Fragen sind beantwortet (E11–E18). Neu aus der A
 - [ ] **T-87** Gruppen als „nicht über MCP sichtbar“ markieren (heute sehen Agenten alles, E16).
 - [ ] **T-88** Teilen-Links – **bewusst nicht** (E2). Nur aufnehmen, falls der Owner die Entscheidung ändert.
 - [ ] **T-90** MCP `delete` (mit Titelbestätigung) und `update` – vom Owner nicht verlangt; Bearbeiten (T-85) gibt es bisher nur in der Web-Oberfläche, `update` über MCP bleibt ausdrücklich draußen.
-- [ ] **T-91** Eigener Upload-Hostname und -Listener nur für `/api/agent/…`, damit der Cloudflare-Service-Token nicht den ganzen Bestand öffnet (siehe Frage 1).
+- [x] **T-91** ~~Eigener Upload-Hostname und -Listener nur für `/api/agent/…`~~ erledigt durch den Weg über das Gateway (T-97, E17).
 - [ ] **T-92** Dateien größer als das Agenten-Limit (bis 5 GiB) per curl-Skript mit Chunk-Wiederaufnahme über mehrere Läufe; Limit in den Einstellungen anheben, falls gewünscht.
 
 ## Voraussetzungen
 
-- [ ] **Cloudflare Access** schützt den Hostnamen von transfer vor dem ersten produktiven Start (außerhalb des Repos, cloudflare-config); für den Agenten-Upload zusätzlich der Service-Token (O-1).
+- [ ] **Cloudflare Access** schützt den Hostnamen von transfer vor dem ersten produktiven Start (außerhalb des Repos, cloudflare-config); der Agenten-Upload nutzt das Service-Token des Gateways (E17), der transfer-Hostname braucht keins.
 - [ ] **mcp-gateway** läuft mit Admin-Oberfläche und kann das Backend `transfer` im Netz `docker_global` erreichen (T-51); Stand: Gateway-MVP auf `develop`.
 - [ ] **Gruppen-PR** (T-10) gemergt, bevor das MCP-Epic beginnt.
 - [ ] **Passphrase sichern**, getrennt vom Backup des Datenverzeichnisses: verloren = Daten verloren.
 
 ## Offene Fragen
 
-Die zwei Fragen (Service-Token-Reichweite, `transfer-cli`) sind beantwortet: Service-Token vorerst für den ganzen Hostnamen, kein `transfer-cli` (E19). Alles andere ist
+Die zwei Fragen (Service-Token-Reichweite, `transfer-cli`) sind beantwortet: Upload über das Gateway (E17), kein `transfer-cli` (E19). Alles andere ist
 entschieden (E1–E19) oder steht unter „Später“.

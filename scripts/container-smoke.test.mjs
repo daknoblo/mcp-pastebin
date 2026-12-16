@@ -104,7 +104,7 @@ test("Compose has one service and requires the environment passphrase", async ()
   assert.deepEqual(Object.keys(compose.services), ["transfer"]);
   // MCP stays off until the owner puts a token into .env; its port is never published.
   assert.deepEqual(compose.services.transfer.environment, {
-    TRANSFER_PASSPHRASE: passphrase, TRANSFER_MCP_TOKEN: "", TRANSFER_PUBLIC_URL: "",
+    TRANSFER_PASSPHRASE: passphrase, TRANSFER_MCP_TOKEN: "", TRANSFER_AGENT_UPLOAD_URL: "",
     AZURE_RESOURCE_ID: "", AZURE_TENANT_ID: "", AZURE_CLIENT_ID: "", AZURE_CLIENT_SECRET: "", AZURE_ENDPOINT: "",
   });
   assert.equal(compose.secrets, undefined);
@@ -300,6 +300,51 @@ for (const [storage, readOnly] of [["bind", false], ["bind", true], ["named", fa
   });
 }
 
+const gatewayId = "smoke-id.access";
+const gatewaySecret = "smoke-secret-0123456789abcdef";
+
+// gatewayProxy stands in for Cloudflare Access plus the mcp-gateway route
+// /upload/transfer/…: it demands the service-token headers, forwards only the
+// method, path, query, body, Content-Type, Content-Length and X-Upload-Ticket,
+// sets the internal bearer token, and returns only Content-Type, Content-Length
+// and Retry-After.
+async function gatewayProxy(backendPort, bearer) {
+  const seen = [];
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url, "http://gateway");
+    seen.push({ method: req.method, path: url.pathname, headers: { ...req.headers } });
+    if (req.headers["cf-access-client-id"] !== gatewayId || req.headers["cf-access-client-secret"] !== gatewaySecret) {
+      res.writeHead(403).end("forbidden");
+      req.resume();
+      return;
+    }
+    const rest = url.pathname.startsWith("/upload/transfer/") ? url.pathname.slice("/upload/transfer/".length) : null;
+    if (rest === null || rest.includes("..")) {
+      res.writeHead(404).end("not found");
+      req.resume();
+      return;
+    }
+    const forward = { authorization: `Bearer ${bearer}` };
+    for (const name of ["content-type", "content-length", "x-upload-ticket"]) {
+      if (req.headers[name] !== undefined) forward[name] = req.headers[name];
+    }
+    const upstream = http.request({
+      host: "127.0.0.1", port: backendPort, method: req.method, path: `/api/agent/uploads/${rest}${url.search}`, headers: forward,
+    }, response => {
+      const back = {};
+      for (const name of ["content-type", "content-length", "retry-after"]) {
+        if (response.headers[name] !== undefined) back[name] = response.headers[name];
+      }
+      res.writeHead(response.statusCode, back);
+      response.pipe(res);
+    });
+    upstream.on("error", () => res.writeHead(502).end("bad gateway"));
+    req.pipe(upstream);
+  });
+  await new Promise(done => server.listen(0, "127.0.0.1", done));
+  return { server, seen, url: `http://127.0.0.1:${server.address().port}/upload/transfer` };
+}
+
 async function freePort() {
   return new Promise((resolvePort, reject) => {
     const server = net.createServer();
@@ -342,16 +387,17 @@ test("agent flow: MCP tools, prepare_upload and the curl fallback upload into a 
   const name = `transfer-smoke-${randomUUID()}`;
   const token = randomBytes(32).toString("hex");
   const webPort = await freePort();
+  const mcpPort = await freePort();
   const dir = await mkdtemp(join(tmpdir(), "transfer-agent-"));
+  const gateway = await gatewayProxy(mcpPort, token);
   try {
     await docker("run", "--detach", "--name", name,
-      "--publish", `127.0.0.1:${webPort}:8080`, "--publish", "127.0.0.1::8102",
+      "--publish", `127.0.0.1:${webPort}:8080`, "--publish", `127.0.0.1:${mcpPort}:8102`,
       "--env", `TRANSFER_PASSPHRASE=${passphrase}`, "--env", `TRANSFER_MCP_TOKEN=${token}`,
-      "--env", `TRANSFER_PUBLIC_URL=http://127.0.0.1:${webPort}`, image);
-    const container = await inspect(name);
+      "--env", `TRANSFER_AGENT_UPLOAD_URL=${gateway.url}`, image);
     const base = `http://127.0.0.1:${webPort}`;
     await ready(name, base);
-    const mcpUrl = `http://127.0.0.1:${container.NetworkSettings.Ports["8102/tcp"][0].HostPort}/mcp`;
+    const mcpUrl = `http://127.0.0.1:${mcpPort}/mcp`;
     const rpc = async (method, params, bearer = token) => {
       const response = await fetch(mcpUrl, {
         method: "POST", signal: AbortSignal.timeout(20_000),
@@ -392,13 +438,20 @@ test("agent flow: MCP tools, prepare_upload and the curl fallback upload into a 
     await writeFile(file, data);
     const ticket = await tool("prepare_upload", { filename: "bericht.bin", size: data.length, group: "Berichte", title: "Bericht", path: file });
     assert.ok(ticket.token.startsWith("tu_"));
-    assert.ok(ticket.curl_script.includes("$TRANSFER_CF_CLIENT_ID"));
+    assert.ok(ticket.curl_script.includes("$MCP_GATEWAY_CF_CLIENT_ID"));
+    assert.ok(ticket.curl_script.includes(`URL='${gateway.url}'`));
+    assert.ok(!ticket.curl_script.includes(gatewaySecret));
     // The documented way to use the fallback: save the script and run it with sh.
     const scriptFile = join(dir, "upload.sh");
     await writeFile(scriptFile, ticket.curl_script, { mode: 0o600 });
-    const env = { ...process.env, TRANSFER_CF_CLIENT_ID: "smoke-id", TRANSFER_CF_CLIENT_SECRET: "smoke-secret" };
+    const env = { ...process.env, MCP_GATEWAY_CF_CLIENT_ID: gatewayId, MCP_GATEWAY_CF_CLIENT_SECRET: gatewaySecret };
+    // Without the gateway token the script stops before it contacts anything.
+    const before = gateway.seen.length;
+    await assert.rejects(exec("sh", [scriptFile], { env: { ...process.env, MCP_GATEWAY_CF_CLIENT_ID: "", MCP_GATEWAY_CF_CLIENT_SECRET: "" }, timeout: 20_000 }),
+      error => error.stderr.includes("MCP_GATEWAY_CF_CLIENT_SECRET"));
+    assert.equal(gateway.seen.length, before);
     const { stdout } = await exec("sh", [scriptFile], { env, timeout: 120_000, maxBuffer: 1 << 20 });
-    assert.ok(!stdout.includes("smoke-secret"));
+    assert.ok(!stdout.includes(gatewaySecret));
     const done = JSON.parse(stdout);
     assert.equal(done.size, data.length);
 
@@ -412,8 +465,21 @@ test("agent flow: MCP tools, prepare_upload and the curl fallback upload into a 
     const download = Buffer.from(await (await request(base, `/api/entries/${entry.id}/files/${entry.files[0].id}/download`)).arrayBuffer());
     assert.equal(createHash("sha256").update(download).digest("hex"), createHash("sha256").update(data).digest("hex"));
 
+    // Every upload request came through the proxy with the ticket, none with the internal bearer.
+    const uploads = gateway.seen.filter(r => r.path.startsWith("/upload/transfer/"));
+    assert.ok(uploads.length >= 4 && uploads.every(r => r.headers["x-upload-ticket"] === ticket.token && !r.headers.authorization));
+    assert.deepEqual([...new Set(uploads.map(r => r.path.split("/").pop()))].sort(), ["chunk", "complete", "init"]);
+
     // The ticket is single-use.
     await assert.rejects(exec("sh", [scriptFile], { env, timeout: 60_000 }));
+
+    // The upload API needs the internal bearer token and a ticket, and is not on the web port.
+    const direct = (path, init = {}) => fetch(`http://127.0.0.1:${mcpPort}/api/agent/uploads/${path}`, { signal: AbortSignal.timeout(10_000), ...init });
+    assert.equal((await direct("status")).status, 401);
+    assert.equal((await direct("status", { headers: { Authorization: `Bearer ${token}` } })).status, 401);
+    assert.equal((await direct("status", { headers: { Authorization: `Bearer ${token}`, "X-Upload-Ticket": ticket.token } })).status, 401);
+    assert.equal((await fetch(`${gateway.url}/status`, { headers: { "X-Upload-Ticket": ticket.token } })).status, 403);
+    assert.equal((await fetch(`${base}/api/agent/uploads/status`, { headers: { "X-Upload-Ticket": ticket.token, Authorization: `Bearer ${token}` } })).status, 404);
 
     const logs = await docker("logs", name);
     for (const secret of [token, ticket.token, "bericht.bin", "klein.bin", "Agent-Notiz", "agent-notiz"]) {
@@ -423,6 +489,7 @@ test("agent flow: MCP tools, prepare_upload and the curl fallback upload into a 
     await docker("stop", name);
     assert.equal((await inspect(name)).State.ExitCode, 0);
   } finally {
+    gateway.server.close();
     await docker("rm", "--force", name);
     await rm(dir, { recursive: true, force: true });
   }
