@@ -25,9 +25,10 @@ const FilePlaceholder = "<PFAD-ZUR-DATEI>"
 // only referenced through the environment variables MCP_GATEWAY_CF_CLIENT_ID and
 // MCP_GATEWAY_CF_CLIENT_SECRET, never inlined. The gateway forwards neither
 // custom request headers nor response headers, so the chunk offset travels in
-// the query and the server reports progress in the JSON body. Chunks that the
-// server already holds are skipped, so running the script again resumes an
-// interrupted upload.
+// the query and the server reports progress in the JSON body. curl retries
+// transient 408/429/5xx answers (e.g. a gateway pause with Retry-After) up to
+// three times. Chunks that the server already holds are skipped, so running
+// the script again resumes an interrupted upload.
 func CurlScript(baseURL, ticket, name string, size int64, path string) string {
 	if path == "" {
 		path = FilePlaceholder
@@ -45,7 +46,7 @@ CS=%[4]d
 [ -n "$MCP_GATEWAY_CF_CLIENT_ID" ] && [ -n "$MCP_GATEWAY_CF_CLIENT_SECRET" ] || { echo "MCP_GATEWAY_CF_CLIENT_ID und MCP_GATEWAY_CF_CLIENT_SECRET müssen gesetzt sein (Cloudflare-Service-Token des mcp-gateway, wie in der MCP-Client-Konfiguration)" >&2; exit 1; }
 [ -f "$FILE" ] && [ "$(wc -c < "$FILE" | tr -d ' ')" = "$SIZE" ] || { echo "FILE fehlt oder hat nicht $SIZE Bytes" >&2; exit 1; }
 up() {
-  curl -fsS -H "X-Upload-Ticket: $TICKET" -H "CF-Access-Client-Id: $MCP_GATEWAY_CF_CLIENT_ID" -H "CF-Access-Client-Secret: $MCP_GATEWAY_CF_CLIENT_SECRET" "$@"
+  curl -fsS --retry 3 -H "X-Upload-Ticket: $TICKET" -H "CF-Access-Client-Id: $MCP_GATEWAY_CF_CLIENT_ID" -H "CF-Access-Client-Secret: $MCP_GATEWAY_CF_CLIENT_SECRET" "$@"
 }
 R=$(up -X POST -H 'Content-Type: application/json' -d %[6]s "$URL/init") || exit 1
 OFF=$(printf %%s "$R" | sed -n 's/.*"offset":\([0-9]*\).*/\1/p')

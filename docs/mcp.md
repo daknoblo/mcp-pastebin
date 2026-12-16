@@ -159,7 +159,7 @@ der Umgebung des Geräts und werden **nur als Variablen referenziert**, nie in T
 | `MCP_GATEWAY_CF_CLIENT_SECRET` | wird als `CF-Access-Client-Secret` gesendet |
 
 Fehlt eine der beiden, bricht das Skript sofort mit einer verständlichen Meldung ab, ohne etwas zu senden. Das Ticket
-geht als `X-Upload-Ticket` mit. Fehler beenden das Skript mit einem Exit-Code ungleich 0 (`curl -f`); `401` heißt
+geht als `X-Upload-Ticket` mit. curl wiederholt vorübergehende Fehler (`429`, `502`, `503`, `504`, auch eine Gateway-Pause mit `Retry-After`) bis zu dreimal. Fehler beenden das Skript mit einem Exit-Code ungleich 0 (`curl -f`); `401` heißt
 Ticket ungültig, abgelaufen oder verbraucht.
 
 ### Agenten-Upload-API

@@ -319,8 +319,14 @@ async function gatewayProxy(backendPort, bearer) {
       return;
     }
     const rest = url.pathname.startsWith("/upload/transfer/") ? url.pathname.slice("/upload/transfer/".length) : null;
-    if (rest === null || rest.includes("..")) {
+    if (rest === null) {
       res.writeHead(404).end("not found");
+      req.resume();
+      return;
+    }
+    // Like the gateway: relative paths only, no traversal, no empty or encoded segments.
+    if (rest === "" || rest.split("/").some(part => part === "" || part === "." || part === "..") || /[%\\]/.test(rest)) {
+      res.writeHead(400).end("bad path");
       req.resume();
       return;
     }
@@ -491,6 +497,90 @@ test("agent flow: MCP tools, prepare_upload and the curl fallback upload into a 
   } finally {
     gateway.server.close();
     await docker("rm", "--force", name);
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+// Runs against the real mcp-gateway image; set TRANSFER_TEST_GATEWAY_IMAGE to
+// e.g. ghcr.io/daknoblo/mcp-gateway:sha-dev-fbf0bb1 (the package is private, so CI
+// without access to it keeps using the proxy above).
+const gatewayImage = process.env.TRANSFER_TEST_GATEWAY_IMAGE;
+test("agent upload through the real mcp-gateway", { timeout: 300_000, skip: gatewayImage ? false : "TRANSFER_TEST_GATEWAY_IMAGE not set" }, async () => {
+  const suffix = randomUUID();
+  const network = `transfer-smoke-net-${suffix}`;
+  const transfer = `transfer-smoke-${suffix}`;
+  const gatewayName = `gateway-smoke-${suffix}`;
+  const token = randomBytes(32).toString("hex");
+  const gatewayToken = randomBytes(32).toString("hex");
+  const webPort = await freePort();
+  const gatewayPort = await freePort();
+  const dir = await mkdtemp(join(tmpdir(), "transfer-gateway-"));
+  try {
+    await docker("network", "create", network);
+    // The alias makes the gateway call http://transfer:8102, so the Host header is "transfer".
+    await docker("run", "--detach", "--name", transfer, "--network", network, "--network-alias", "transfer",
+      "--publish", `127.0.0.1:${webPort}:8080`,
+      "--env", `TRANSFER_PASSPHRASE=${passphrase}`, "--env", `TRANSFER_MCP_TOKEN=${token}`,
+      "--env", `TRANSFER_AGENT_UPLOAD_URL=http://127.0.0.1:${gatewayPort}/upload/transfer`, image);
+    const base = `http://127.0.0.1:${webPort}`;
+    await ready(transfer, base);
+    await docker("run", "--detach", "--name", gatewayName, "--network", network, "--platform", "linux/amd64",
+      "--publish", `127.0.0.1:${gatewayPort}:8000`,
+      "--env", `MCP_GATEWAY_TOKEN=${gatewayToken}`,
+      "--env", `MCP_GATEWAY_BACKENDS=${JSON.stringify({ transfer: { url: "http://transfer:8102/mcp", token, upload_url: "http://transfer:8102/api/agent/uploads" } })}`,
+      gatewayImage);
+    const gateway = `http://127.0.0.1:${gatewayPort}`;
+    for (let i = 0; ; i++) {
+      try {
+        if ((await fetch(`${gateway}/healthz`, { signal: AbortSignal.timeout(2000) })).ok) break;
+      } catch {}
+      assert.ok(i < 100, `gateway never became healthy: ${await docker("logs", gatewayName)}`);
+      await delay(300);
+    }
+    const rpc = async (method, params) => {
+      const response = await fetch(`${gateway}/mcp`, {
+        method: "POST", signal: AbortSignal.timeout(30_000),
+        headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", Authorization: `Bearer ${gatewayToken}` },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+      });
+      assert.equal(response.status, 200);
+      const text = await response.text();
+      return JSON.parse(text.startsWith("event:") || text.startsWith("data:") ? text.split("\n").find(l => l.startsWith("data:")).slice(5) : text);
+    };
+    await json(base, "/api/groups", { name: "Berichte" });
+    const data = randomBytes(50 * 1024 ** 2 + 4097);
+    const file = join(dir, "lokal.bin");
+    await writeFile(file, data);
+    const prepared = await rpc("tools/call", { name: "transfer_prepare_upload", arguments: { filename: "gateway.bin", size: data.length, group: "Berichte", path: file } });
+    assert.ok(!prepared.result.isError, JSON.stringify(prepared.result.content));
+    const ticket = prepared.result.structuredContent;
+    assert.ok(ticket.curl_script.includes(`URL='http://127.0.0.1:${gatewayPort}/upload/transfer'`));
+    const scriptFile = join(dir, "upload.sh");
+    await writeFile(scriptFile, ticket.curl_script, { mode: 0o600 });
+    const env = { ...process.env, MCP_GATEWAY_CF_CLIENT_ID: gatewayId, MCP_GATEWAY_CF_CLIENT_SECRET: gatewaySecret };
+    const { stdout } = await exec("sh", [scriptFile], { env, timeout: 200_000, maxBuffer: 1 << 20 });
+    const done = JSON.parse(stdout);
+    assert.equal(done.size, data.length);
+    const entry = await (await request(base, `/api/entries/${done.entry_id}`)).json();
+    assert.equal(entry.files[0].complete, true);
+    const download = Buffer.from(await (await request(base, `/api/entries/${entry.id}/files/${entry.files[0].id}/download`)).arrayBuffer());
+    assert.equal(createHash("sha256").update(download).digest("hex"), createHash("sha256").update(data).digest("hex"));
+
+    // The ticket is single-use, and the route does not reach anything but the upload API.
+    await assert.rejects(exec("sh", [scriptFile], { env, timeout: 60_000 }));
+    const upload = (path, init = {}) => fetch(`${gateway}/upload/transfer/${path}`, { signal: AbortSignal.timeout(10_000), ...init });
+    assert.equal((await upload("status")).status, 401);
+    assert.equal((await upload("..%2fmcp")).status, 400);
+    assert.equal((await fetch(`${gateway}/upload/unbekannt/status`, { signal: AbortSignal.timeout(10_000) })).status, 404);
+    const logs = await docker("logs", transfer);
+    for (const secret of [token, gatewayToken, ticket.token, "gateway.bin"]) {
+      assert.ok(!logs.includes(secret), `transfer log contains ${secret}`);
+    }
+    assert.ok(!(await docker("logs", gatewayName)).includes(ticket.token), "gateway log contains the ticket");
+  } finally {
+    await docker("rm", "--force", gatewayName);
+    await docker("rm", "--force", transfer);
+    await docker("network", "rm", network);
     await rm(dir, { recursive: true, force: true });
   }
 });
