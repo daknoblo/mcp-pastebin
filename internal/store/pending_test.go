@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/daknoblo/transfer/internal/config"
 )
 
 func TestPendingEntryLifecycle(t *testing.T) {
@@ -29,7 +31,7 @@ func TestPendingEntryLifecycle(t *testing.T) {
 	if _, err := s.Upload(e.ID, f.ID, 0, 5, strings.NewReader("hallo"), gnow); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.CompleteAgentFile(e.ID, f.ID, gnow); err != nil {
+	if _, err := s.CompletePending(e.ID, f.ID, gnow); err != nil {
 		t.Fatal(err)
 	}
 	got, err := s.Get(e.ID, gnow)
@@ -42,13 +44,13 @@ func TestPendingEntryLifecycle(t *testing.T) {
 	}
 }
 
-func TestCompleteAgentFileRequiresAllBytes(t *testing.T) {
+func TestCompletePendingRequiresAllBytes(t *testing.T) {
 	s, _ := testStore(t)
 	e, f, err := s.CreatePending(Entry{Title: "x"}, File{Name: "x.bin", Size: 5}, gnow)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.CompleteAgentFile(e.ID, f.ID, gnow); !errors.Is(err, ErrConflict) {
+	if _, err := s.CompletePending(e.ID, f.ID, gnow); !errors.Is(err, ErrConflict) {
 		t.Fatalf("incomplete upload accepted: %v", err)
 	}
 }
@@ -75,32 +77,57 @@ func TestCreatePendingValidates(t *testing.T) {
 	}
 }
 
-func TestSweepPendingKeepsCompletedAndListedEntries(t *testing.T) {
+func TestSweepPendingRemovesOnlyUnfinishedEntries(t *testing.T) {
 	s, dir := testStore(t)
-	kept, _, err := s.CreatePending(Entry{Title: "behalten"}, File{Name: "a", Size: 1}, gnow)
-	if err != nil {
-		t.Fatal(err)
-	}
 	orphan, orphanFile, err := s.CreatePending(Entry{Title: "verwaist"}, File{Name: "b", Size: 1}, gnow)
 	if err != nil {
 		t.Fatal(err)
 	}
 	normal := mustCreate(t, s, "normal", "text", "", gnow)
-	n, err := s.SweepPending(map[string]bool{kept.ID: true})
+	n, err := s.SweepPending()
 	if err != nil || n != 1 {
 		t.Fatalf("swept %d: %v", n, err)
 	}
 	if _, err := s.Get(orphan.ID, gnow); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("orphan survived: %v", err)
 	}
-	if _, err := s.Get(kept.ID, gnow); err != nil {
-		t.Fatalf("kept entry lost: %v", err)
-	}
 	if _, err := s.Get(normal.ID, gnow); err != nil {
 		t.Fatalf("regular entry swept: %v", err)
 	}
 	if exists(t, dir, "blobs/"+orphanFile.ID) {
 		t.Fatal("orphan blob directory survived")
+	}
+}
+
+func TestOpenDropsTheRemovedAgentUploadLimitOnly(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(dir, "test passphrase", config.DefaultMaxFileSize)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := mustCreate(t, s, "bleibt", "text", "", gnow)
+	if err := s.SetSetting("agent", []byte(`{"max_upload":1048576}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetSetting("ai", []byte(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = Open(dir, "test passphrase", config.DefaultMaxFileSize)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if _, ok, err := s.Setting("agent"); ok || err != nil {
+		t.Fatalf("agent setting survived: %v %v", ok, err)
+	}
+	if _, ok, err := s.Setting("ai"); !ok || err != nil {
+		t.Fatalf("other settings must stay: %v %v", ok, err)
+	}
+	if _, err := s.Get(e.ID, gnow); err != nil {
+		t.Fatalf("entry lost: %v", err)
 	}
 }
 
