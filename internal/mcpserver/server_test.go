@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -53,7 +54,8 @@ type env struct {
 func baseConfig() config.Config {
 	return config.Config{
 		MaxFileSize: config.DefaultMaxFileSize, MCPEnabled: true, MCPToken: testToken, MCPMaxBytes: config.DefaultMCPMaxBytes,
-		MCPHosts: []string{"transfer", "localhost", "127.0.0.1", "::1"}, MCPRatePerMinute: 1000, UploadTokenTTL: 30 * time.Minute,
+		MCPMaxBodyBytes: config.DefaultMCPMaxBodyBytes,
+		MCPHosts:        []string{"transfer", "localhost", "127.0.0.1", "::1"}, MCPRatePerMinute: 1000, UploadTokenTTL: 30 * time.Minute,
 		PublicURL: "https://transfer-cloud.example",
 	}
 }
@@ -250,10 +252,15 @@ func TestHostAndOriginChecks(t *testing.T) {
 }
 
 func TestRequestBodyLimit(t *testing.T) {
-	e := newEnv(t, nil)
-	big := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search","arguments":{"query":"` + strings.Repeat("a", MaxBodyBytes) + `"}}}`
+	e := newEnv(t, func(c *config.Config) { c.MCPMaxBodyBytes = 1 << 20 })
+	big := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search","arguments":{"query":"` + strings.Repeat("a", 1<<20) + `"}}}`
 	if resp := rawPost(t, e.url, map[string]string{"Authorization": "Bearer " + testToken}, big); resp.StatusCode != 413 {
-		t.Fatalf("body above 1 MiB: HTTP %d", resp.StatusCode)
+		t.Fatalf("body above the configured limit: HTTP %d", resp.StatusCode)
+	}
+	e = newEnv(t, nil)
+	big = `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search","arguments":{"query":"` + strings.Repeat("a", config.DefaultMCPMaxBodyBytes) + `"}}}`
+	if resp := rawPost(t, e.url, map[string]string{"Authorization": "Bearer " + testToken}, big); resp.StatusCode != 413 {
+		t.Fatalf("body above 8 MiB: HTTP %d", resp.StatusCode)
 	}
 }
 
@@ -578,6 +585,30 @@ func TestCreateRoundTripIsByteExact(t *testing.T) {
 	}
 }
 
+func TestCreateAndGetAtTheFourMiBDefault(t *testing.T) {
+	e := newEnv(t, nil)
+	s := e.session()
+	content := strings.Repeat("zeile \"mit\" Anführung\n", config.DefaultMCPMaxBytes/20)[:config.DefaultMCPMaxBytes]
+	var created CreateOutput
+	if msg := callTool(t, s, "create", map[string]any{"content": content}, &created); msg != "" {
+		t.Fatalf("4 MiB create: %s", msg)
+	}
+	var out GetOutput
+	if msg := callTool(t, s, "get", map[string]any{"id": created.ID}, &out); msg != "" || out.Truncated || out.Content != content {
+		t.Fatalf("4 MiB get: %q truncated=%v len=%d", msg, out.Truncated, len(out.Content))
+	}
+	if msg := callTool(t, s, "create", map[string]any{"content": content + "x"}, nil); !strings.Contains(msg, strconv.Itoa(config.DefaultMCPMaxBytes)) {
+		t.Fatalf("4 MiB + 1: %q", msg)
+	}
+}
+
+func TestCreateNeverExceedsWhatTheStoreKeeps(t *testing.T) {
+	e := newEnv(t, func(c *config.Config) { c.MCPMaxBytes, c.MCPMaxBodyBytes = 16<<20, 17<<20 })
+	if msg := callTool(t, e.session(), "create", map[string]any{"content": strings.Repeat("x", config.MaxContentSize+1)}, nil); !strings.Contains(msg, strconv.Itoa(config.MaxContentSize)) {
+		t.Fatalf("content above the store limit: %q", msg)
+	}
+}
+
 func TestCreateDefaultsAndValidation(t *testing.T) {
 	e := newEnv(t, func(c *config.Config) { c.MCPMaxBytes = 50 })
 	s := e.session()
@@ -818,14 +849,18 @@ func TestUploadFile(t *testing.T) {
 func TestUploadFileLimitsAndValidation(t *testing.T) {
 	e := newEnv(t, nil)
 	s := e.session()
-	exact := strings.Repeat("x", MaxInlineUpload)
+	inline := int(config.InlineUploadLimit(config.DefaultMCPMaxBodyBytes))
+	if inline < 5.5*(1<<20) || inline > 6*(1<<20) {
+		t.Fatalf("inline limit for 8 MiB is %d", inline)
+	}
+	exact := strings.Repeat("x", inline)
 	if msg := callTool(t, s, "upload_file", map[string]any{"filename": "max.txt", "content": exact}, nil); msg != "" {
 		t.Fatalf("file at the inline limit: %s", msg)
 	}
-	// The biggest accepted base64 request must still fit the gateway's 1 MiB.
+	// The biggest accepted base64 request must still fit the body limit (8 MiB, like the gateway).
 	b64 := base64.StdEncoding.EncodeToString([]byte(exact))
 	request := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"upload_file","arguments":{"filename":"max.bin","encoding":"base64","content":"` + b64 + `"}}}`
-	if len(request) >= 1<<20 {
+	if len(request) >= config.DefaultMCPMaxBodyBytes {
 		t.Fatalf("a maximal upload_file request is %d bytes, over the gateway limit", len(request))
 	}
 	if resp := rawPost(t, e.url, map[string]string{"Authorization": "Bearer " + testToken}, request); resp.StatusCode != 200 {
@@ -836,7 +871,7 @@ func TestUploadFileLimitsAndValidation(t *testing.T) {
 		args map[string]any
 		want string
 	}{
-		"text too large":   {map[string]any{"filename": "a", "content": exact + "x"}, "524288"},
+		"text too large":   {map[string]any{"filename": "a", "content": exact + "x"}, strconv.Itoa(inline)},
 		"base64 too large": {map[string]any{"filename": "a", "encoding": "base64", "content": base64.StdEncoding.EncodeToString([]byte(exact + "xyz"))}, "größer"},
 		"bad base64":       {map[string]any{"filename": "a", "encoding": "base64", "content": "***"}, "base64"},
 		"bad encoding":     {map[string]any{"filename": "a", "encoding": "hex", "content": "00"}, "encoding"},

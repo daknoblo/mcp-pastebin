@@ -19,10 +19,23 @@ const MaxContentSize = 10 << 20
 const DefaultAgentUploadSize int64 = 100 << 20
 
 const (
-	MinMCPTokenBytes   = 32
-	DefaultMCPMaxBytes = 256 << 10
-	maxMCPMaxBytes     = 1 << 20
+	MinMCPTokenBytes = 32
+	// DefaultMCPMaxBytes is 4 MiB: 1M tokens of context are roughly 4 MB of text.
+	DefaultMCPMaxBytes = 4 << 20
+	maxMCPMaxBytes     = 16 << 20
+	// DefaultMCPMaxBodyBytes matches the request limit of the mcp-gateway.
+	DefaultMCPMaxBodyBytes = 8 << 20
+	maxMCPMaxBodyBytes     = 64 << 20
+	// MCPBodyOverhead is what a request keeps free for the JSON-RPC envelope
+	// and the other tool arguments.
+	MCPBodyOverhead = 64 << 10
 )
+
+// InlineUploadLimit is the largest raw file upload_file accepts for a request
+// body limit: its base64 form plus the JSON envelope always stays below it.
+func InlineUploadLimit(maxBody int64) int64 {
+	return (maxBody - MCPBodyOverhead) / 4 * 3
+}
 
 type Config struct {
 	Addr            string
@@ -38,6 +51,7 @@ type Config struct {
 	MCPToken         string
 	MCPAddr          string
 	MCPMaxBytes      int64
+	MCPMaxBodyBytes  int64
 	MCPReadOnly      bool
 	MCPHosts         []string
 	MCPRatePerMinute int
@@ -64,6 +78,7 @@ func Load() (Config, error) {
 
 		MCPAddr:          env("TRANSFER_MCP_ADDR", ":8102"),
 		MCPMaxBytes:      DefaultMCPMaxBytes,
+		MCPMaxBodyBytes:  DefaultMCPMaxBodyBytes,
 		MCPHosts:         []string{"transfer", "localhost", "127.0.0.1", "::1"},
 		MCPRatePerMinute: 120,
 		UploadTokenTTL:   30 * time.Minute,
@@ -137,6 +152,19 @@ func (c *Config) loadMCP() error {
 			return fmt.Errorf("TRANSFER_MCP_MAX_BYTES muss eine Byteanzahl zwischen 1 und %d sein", maxMCPMaxBytes)
 		}
 		c.MCPMaxBytes = n
+	}
+	if value := os.Getenv("TRANSFER_MCP_MAX_BODY_BYTES"); value != "" {
+		n, err := strconv.ParseInt(value, 10, 64)
+		if err != nil || n < 1 || n > maxMCPMaxBodyBytes {
+			return fmt.Errorf("TRANSFER_MCP_MAX_BODY_BYTES muss eine Byteanzahl zwischen 1 und %d sein", maxMCPMaxBodyBytes)
+		}
+		c.MCPMaxBodyBytes = n
+	}
+	// Refusing to start is safer than silently raising the limit: the gateway
+	// in front has its own limit, which only the owner can match.
+	if need := c.MCPMaxBytes + MCPBodyOverhead; c.MCPMaxBodyBytes < need {
+		return fmt.Errorf("TRANSFER_MCP_MAX_BODY_BYTES (%d) ist zu klein für TRANSFER_MCP_MAX_BYTES (%d): mindestens %d Bytes nötig (Text plus %d Bytes JSON-Umschlag); Wert anheben oder TRANSFER_MCP_MAX_BYTES senken",
+			c.MCPMaxBodyBytes, c.MCPMaxBytes, need, MCPBodyOverhead)
 	}
 	if value := os.Getenv("TRANSFER_MCP_READONLY"); value != "" {
 		b, err := strconv.ParseBool(value)
