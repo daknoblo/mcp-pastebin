@@ -752,15 +752,25 @@ function renderFoundry(foundry) {
   $("foundry-error").textContent = foundry.error || "";
   $("foundry-error").hidden = !foundry.error;
   $("foundry-refresh").disabled = $("ai-test").disabled = Boolean(foundry.error);
-  renderFoundryOptions(foundry, foundry.deployment);
+  renderFoundryOptions(foundry, foundry.deployment ? deploymentKey(foundry.account, foundry.deployment) : "");
 }
-// Rebuilds endpoint and deployment choice; "keep" is the deployment to select (if it exists).
+// Deployments are identified by account and name; the same name can exist in several accounts.
+const deploymentKey = (account, name) => `${account}/${name}`;
+let foundryEndpoints = new Map();
+function showFoundryEndpoint() {
+  $("foundry-endpoint").value = foundryEndpoints.get($("foundry-deployment").value) || "";
+}
+// Rebuilds endpoint and deployment choice; "keep" is the key of the deployment to select (if it exists).
 function renderFoundryOptions(foundry, keep) {
-  $("foundry-endpoint").value = foundry.endpoint;
   $("foundry-endpoint").placeholder = "Wird mit „Deployments aktualisieren“ aus Azure ermittelt";
   $("foundry-endpoint-help").textContent = foundry.endpoint_pinned
-    ? "Über die Umgebungsvariable AZURE_ENDPOINT festgelegt und hier nicht änderbar."
-    : "Aus den Metadaten der Azure-Ressource ermittelt (nur lesend). Mit AZURE_ENDPOINT lässt er sich festlegen.";
+    ? "Endpunkt des Kontos, in dem das gewählte Deployment liegt. Für das Konto aus AZURE_RESOURCE_ID über AZURE_ENDPOINT festgelegt."
+    : "Endpunkt des Kontos, in dem das gewählte Deployment liegt (aus den Azure-Metadaten, nur lesend). Mit AZURE_ENDPOINT lässt er sich für das Konto aus AZURE_RESOURCE_ID festlegen.";
+  const accounts = new Map(foundry.accounts.map(account => [account.name, account]));
+  foundryEndpoints = new Map();
+  const warnings = $("foundry-warnings");
+  warnings.replaceChildren(...foundry.warnings.map(text => element("p", "", text)));
+  warnings.hidden = !foundry.warnings.length;
   const select = $("foundry-deployment");
   select.replaceChildren(Object.assign(element("option", "", "– Deployment wählen –"), { value: "" }));
   const known = new Set();
@@ -768,20 +778,28 @@ function renderFoundryOptions(foundry, keep) {
   const unavailable = element("optgroup");
   unavailable.label = "Nicht wählbar";
   for (const deployment of foundry.deployments) {
-    known.add(deployment.name);
+    const key = deploymentKey(deployment.account, deployment.name);
+    known.add(key);
+    foundryEndpoints.set(key, accounts.get(deployment.account)?.endpoint || "");
     if (deployment.usable) {
-      select.append(Object.assign(element("option", "", deployment.name), { value: deployment.name }));
+      select.append(Object.assign(element("option", "", `${deployment.name} · ${deployment.account}`), { value: key }));
     } else {
-      const label = `${deployment.name} (${deployment.model || "unbekanntes Modell"}): ${deployment.reason}`;
-      unavailable.append(Object.assign(element("option", "", label), { value: deployment.name, disabled: true }));
+      const label = `${deployment.name} · ${deployment.account} (${deployment.model || "unbekanntes Modell"}): ${deployment.reason}`;
+      unavailable.append(Object.assign(element("option", "", label), { value: key, disabled: true }));
     }
   }
   if (unavailable.children.length) select.append(unavailable);
-  if (keep && !known.has(keep)) select.append(Object.assign(element("option", "", `${keep} (gespeichert, noch nicht bestätigt)`), { value: keep }));
+  if (keep && !known.has(keep)) {
+    const name = keep.slice(keep.indexOf("/") + 1);
+    foundryEndpoints.set(keep, foundry.endpoint);
+    select.append(Object.assign(element("option", "", `${name} (gespeichert, noch nicht bestätigt)`), { value: keep }));
+  }
   select.value = keep || "";
+  showFoundryEndpoint();
+  if (!select.value) $("foundry-endpoint").value = foundry.endpoint;
   $("foundry-deployment-help").textContent = foundry.refreshed_at
-    ? `Zuletzt ermittelt: ${date(foundry.refreshed_at)}. Benötigt die Rolle „Reader“ auf der Ressource.`
-    : "Noch nicht ermittelt. „Deployments aktualisieren“ lädt die Liste aus Azure (Rolle „Reader“ auf der Ressource).";
+    ? `Zuletzt ermittelt: ${date(foundry.refreshed_at)} in ${foundry.accounts.length} Konten. Benötigt die Rolle „Reader“ auf der Ressourcengruppe.`
+    : "Noch nicht ermittelt. „Deployments aktualisieren“ lädt die Liste aus allen Konten der Ressourcengruppe (Rolle „Reader“ auf der Ressourcengruppe).";
 }
 async function refreshDeployments() {
   const keep = $("foundry-deployment").value;
@@ -796,7 +814,11 @@ async function refreshDeployments() {
   }
 }
 function aiBody(extra = {}) {
-  if (aiMode === "foundry") return { enabled: $("ai-enabled").checked, deployment: $("foundry-deployment").value };
+  if (aiMode === "foundry") {
+    const key = $("foundry-deployment").value;
+    const split = key.indexOf("/");
+    return { enabled: $("ai-enabled").checked, account: key.slice(0, Math.max(split, 0)), deployment: key.slice(split + 1) };
+  }
   return {
     enabled: $("ai-enabled").checked, provider: $("ai-provider").value, endpoint: $("ai-endpoint").value,
     model: $("ai-model").value, api_version: $("ai-version").value, api_key: $("ai-key").value, ...extra,
@@ -938,6 +960,7 @@ async function start() {
   }));
   $("ai-provider").addEventListener("change", applyProvider);
   $("foundry-refresh").addEventListener("click", task(refreshDeployments));
+  $("foundry-deployment").addEventListener("change", showFoundryEndpoint);
   document.querySelectorAll(".section-nav a").forEach(link => link.addEventListener("click", event => {
     // Jump within the settings page without re-rendering it (unsaved input stays).
     event.preventDefault();

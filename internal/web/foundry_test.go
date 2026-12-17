@@ -371,9 +371,9 @@ func TestFoundryModeTimeout(t *testing.T) {
 	rig := newFoundryRig(t, nil)
 	rig.call(t, "POST", "/api/settings/ai/deployments", "", 200)
 	rig.call(t, "PUT", "/api/settings/ai", `{"enabled":true,"deployment":"gpt-4o-mini"}`, 200)
-	old := ai.Timeout
-	ai.Timeout = 150 * time.Millisecond
-	t.Cleanup(func() { ai.Timeout = old })
+	old, oldRetry := ai.Timeout, foundry.RetryDelay
+	ai.Timeout, foundry.RetryDelay = 150*time.Millisecond, time.Millisecond
+	t.Cleanup(func() { ai.Timeout, foundry.RetryDelay = old, oldRetry })
 	rig.mock.set(func(m *azureMock) { m.chatDelay = time.Second })
 
 	test := rig.call(t, "POST", "/api/settings/ai/test", `{}`, 200)

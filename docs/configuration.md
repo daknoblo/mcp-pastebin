@@ -21,11 +21,11 @@ mode. The Compose example sets only the required passphrase from `.env`.
 | `TRANSFER_MCP_READONLY` | `0` | app default | `1` removes the write tools `create` and `upload_file`. |
 | `TRANSFER_MCP_RATE_LIMIT` | `120` | app default | MCP requests per minute across all clients. |
 | `TRANSFER_MCP_HOSTS` | `transfer,localhost,127.0.0.1,::1` | app default | Allowed `Host` (and `Origin`) names without port, comma-separated. |
-| `AZURE_RESOURCE_ID` | unset | unset | Optional. Resource ID of an Azure AI Foundry / Azure OpenAI account (`/subscriptions/…/providers/Microsoft.CognitiveServices/accounts/NAME`). **Enables Foundry mode** for AI titles (same variables as ai-ui); then the manual endpoint/API-key fields are unused. |
+| `AZURE_RESOURCE_ID` | unset | unset | Optional. Resource ID of an Azure AI Foundry / Azure OpenAI account (`/subscriptions/…/providers/Microsoft.CognitiveServices/accounts/NAME`). **Enables Foundry mode** for AI titles (same variables as ai-ui); then the manual endpoint/API-key fields are unused. The account is the anchor: all OpenAI/AIServices accounts of its resource group are discovered as well (Reader on the group; without it only the anchor is used). |
 | `AZURE_TENANT_ID` | unset | unset | Tenant of the service principal; required in Foundry mode. |
 | `AZURE_CLIENT_ID` | unset | unset | Application (client) ID of the service principal; required in Foundry mode. |
 | `AZURE_CLIENT_SECRET` | unset | unset | **Secret** of the service principal; required in Foundry mode, environment only, never stored, shown or logged. |
-| `AZURE_ENDPOINT` | unset | unset | Optional override of the OpenAI-compatible endpoint (`https://NAME.services.ai.azure.com/openai/v1`); must match the endpoints Azure reports for the resource, locked in the UI. Without it the endpoint is read from the ARM metadata. |
+| `AZURE_ENDPOINT` | unset | unset | Optional override of the OpenAI-compatible endpoint of the anchor account only (`https://NAME.services.ai.azure.com/openai/v1`); must match the endpoints Azure reports for that account. Other accounts always use their own discovered endpoint. Without it the endpoint is read from the ARM metadata. |
 | `TZ` | system timezone | `Europe/Berlin` | Server/log timezone; IANA timezone data is embedded in the binary. Does not change browser-local date display. |
 | `TMPDIR`, `SQLITE_TMPDIR` | system defaults | `/appdata` | Keep fallback temporary files inside the writable volume. Override together with a custom `TRANSFER_DATA_DIR`; SQLite temporary tables/sorts use memory. |
 

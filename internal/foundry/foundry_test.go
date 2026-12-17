@@ -145,12 +145,12 @@ func TestUsesResponsesLikeAIUI(t *testing.T) {
 	}
 }
 
-func TestNextPageStaysOnTheDeploymentsListing(t *testing.T) {
+func TestNextPageStaysOnTheSameListing(t *testing.T) {
 	c, err := New(Identity{ResourceID: resourceID, TenantID: "t", ClientID: "c", ClientSecret: "s"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.nextPage("https://management.azure.com" + resourceID + "/deployments?api-version=2024-10-01&$skiptoken=2"); err != nil {
+	if _, err := c.nextPage("https://management.azure.com"+resourceID+"/deployments?api-version=2024-10-01&$skiptoken=2", resourceID+"/deployments"); err != nil {
 		t.Fatal(err)
 	}
 	for _, bad := range []string{
@@ -159,7 +159,7 @@ func TestNextPageStaysOnTheDeploymentsListing(t *testing.T) {
 		"http://management.azure.com" + resourceID + "/deployments",
 		"https://u:p@management.azure.com" + resourceID + "/deployments",
 	} {
-		if _, err := c.nextPage(bad); err == nil {
+		if _, err := c.nextPage(bad, resourceID+"/deployments"); err == nil {
 			t.Errorf("accepted %q", bad)
 		}
 	}
