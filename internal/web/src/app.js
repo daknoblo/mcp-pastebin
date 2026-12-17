@@ -1,6 +1,8 @@
 import DOMPurify from "dompurify";
+import { toBlob } from "html-to-image";
 import { availableLanguages, createEditor, languageForFile } from "./editor.js";
 import { detect } from "./detect.js";
+import { MAX_SIDE as MAX_IMAGE_SIDE, imageFileName, planImage } from "./image-model.js";
 import { MIN_TYPED_LENGTH, significantlyChanged, snippet } from "./title-model.js";
 
 const $ = id => document.getElementById(id);
@@ -532,6 +534,7 @@ async function loadEntry(id) {
   $("copy-source").textContent = entry.type === "text" ? "Text kopieren" : "Quelltext kopieren";
   $("copy-formatted").hidden = !["markdown", "rich"].includes(entry.type);
   $("copy-plain").hidden = entry.type !== "rich";
+  $("copy-image").hidden = entry.type === "files" || !entry.content;
   $("source-details").hidden = entry.type !== "markdown";
   $("source-preview").textContent = entry.content;
   $("raw-link").href = `/raw/${entry.id}`;
@@ -647,6 +650,60 @@ async function copyFormatted() {
     "text/plain": new Blob([plain], { type: "text/plain" }),
   })]);
   notice("Formatierter Inhalt und Klartext wurden kopiert.");
+}
+
+// Renders the displayed content (all of it, not just the scrolled-into-view part) to a PNG.
+async function renderImage() {
+  const node = $("rendered");
+  await document.fonts?.ready;
+  const plan = planImage(node.scrollWidth, node.scrollHeight, window.devicePixelRatio);
+  const blob = await toBlob(node, {
+    pixelRatio: plan.scale,
+    width: plan.width,
+    height: plan.height,
+    backgroundColor: getComputedStyle($("detail-content")).backgroundColor,
+    skipFonts: true,
+    style: { overflow: plan.truncated ? "hidden" : "visible", maxWidth: "none" },
+  });
+  if (!blob) throw new Error("Das Bild konnte in diesem Browser nicht erzeugt werden. Der Inhalt ist für ein Bild möglicherweise zu groß.");
+  return { blob, plan };
+}
+function downloadImage(blob, title) {
+  const link = element("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = imageFileName(title);
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+  return link.download;
+}
+async function copyImage() {
+  const button = $("copy-image");
+  const entry = currentEntry;
+  button.disabled = true;
+  try {
+    notice("Bild wird erstellt …");
+    const rendering = renderImage();
+    rendering.catch(() => {});
+    // Safari only accepts the clipboard write inside the click handler when it gets the promise.
+    let copyError = null;
+    if (navigator.clipboard?.write && window.ClipboardItem) {
+      try {
+        await navigator.clipboard.write([new ClipboardItem({ "image/png": rendering.then(result => result.blob) })]);
+      } catch (error) {
+        copyError = error;
+      }
+    } else copyError = new Error("unsupported");
+    const { blob, plan } = await rendering;
+    const cut = plan.truncated
+      ? ` Der Inhalt ist für ein Bild zu lang und wurde nach ${plan.height.toLocaleString("de-DE")} von ${plan.fullHeight.toLocaleString("de-DE")} px abgeschnitten (Grenze der Browser: ${MAX_IMAGE_SIDE.toLocaleString("de-DE")} Bildpunkte). Den vollständigen Text liefert „Quelltext kopieren“.`
+      : "";
+    if (!copyError) notice(`Bild kopiert.${cut}`);
+    else notice(`Die Zwischenablage nimmt hier keine Bilder an. Das Bild wurde als „${downloadImage(blob, entry.title)}“ heruntergeladen.${cut}`);
+  } finally {
+    button.disabled = false;
+  }
 }
 
 function titleContent() {
@@ -1006,6 +1063,7 @@ async function start() {
   }));
   $("copy-source").addEventListener("click", task(copySource));
   $("copy-formatted").addEventListener("click", task(copyFormatted));
+  $("copy-image").addEventListener("click", task(copyImage));
   $("copy-plain").addEventListener("click", task(async () => {
     if (!navigator.clipboard) throw new Error("Die Zwischenablage benötigt HTTPS oder localhost.");
     await navigator.clipboard.writeText($("rendered").innerText);
