@@ -238,7 +238,10 @@ func (s *Server) foundrySettings(ctx context.Context, stored ai.Settings) (ai.Se
 	if err != nil {
 		return ai.Settings{}, err
 	}
-	return ai.Settings{Enabled: true, Provider: ai.ProviderFoundry, Endpoint: endpoint, Model: stored.Deployment, Authorize: s.foundry.Authorize}, nil
+	return ai.Settings{
+		Enabled: true, Provider: ai.ProviderFoundry, Endpoint: endpoint, Model: stored.Deployment,
+		ModelIdentity: s.foundry.ModelIdentity(ctx, stored.Deployment), Authorize: s.foundry.Authorize,
+	}, nil
 }
 
 func cleanDeployment(name string) (string, bool) {

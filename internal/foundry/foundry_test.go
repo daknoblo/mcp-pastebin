@@ -53,25 +53,95 @@ func TestEndpointSelection(t *testing.T) {
 	}
 }
 
-func TestChatCapable(t *testing.T) {
-	deployment := func(model, state, format string) armDeployment {
-		var d armDeployment
-		d.Properties.Model.Name, d.Properties.Model.Format, d.Properties.ProvisioningState = model, format, state
-		return d
-	}
-	for model, want := range map[string]bool{
-		"gpt-4o-mini": true, "gpt-5.1": true, "o4-mini": true, "model-router": true,
-		"text-embedding-3-large": false, "whisper": false, "gpt-4o-realtime-preview": false, "gpt-image-1": false, "dall-e-3": false, "o1-pro": false,
+func armDeploymentFor(model, state, format string, capabilities map[string]string) armDeployment {
+	var d armDeployment
+	d.Properties.Model.Name, d.Properties.Model.Format, d.Properties.ProvisioningState = model, format, state
+	d.Properties.Capabilities = capabilities
+	return d
+}
+
+func TestClassifyKnownProfilesIgnoreMissingCapabilities(t *testing.T) {
+	for _, model := range []string{
+		"gpt-6-astra", "gpt-6.2-astra", "gpt-6.3-astra", "gpt-5.5", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna",
+		"gpt-4o-mini", "gpt-5.1", "o4-mini", "model-router", "gpt-4o-2024-08-06",
 	} {
-		if got, _ := chatCapable(deployment(model, "Succeeded", "OpenAI")); got != want {
-			t.Errorf("%s: usable=%v, want %v", model, got, want)
+		if ok, reason := classify(armDeploymentFor(model, "Succeeded", "OpenAI", nil)); !ok {
+			t.Errorf("%s must be selectable without capabilities: %s", model, reason)
 		}
 	}
-	if ok, reason := chatCapable(deployment("gpt-4o", "Creating", "OpenAI")); ok || reason == "" {
+	for model, format := range map[string]string{"phi-4-mini-instruct": "Microsoft", "Meta-Llama-3.1-8B-Instruct": "Meta", "llama-3.3-70b-instruct": "Meta", "grok-4": "xAI", "mistral-small-2503": "Mistral AI", "deepseek-v3.2": "DeepSeek"} {
+		if ok, reason := classify(armDeploymentFor(model, "Succeeded", format, nil)); !ok {
+			t.Errorf("%s (%s) must be selectable: %s", model, format, reason)
+		}
+	}
+}
+
+func TestClassifyRejectsOtherModelKindsWithReason(t *testing.T) {
+	for model, reason := range map[string]string{
+		"text-embedding-3-large": "Embedding", "gpt-image-1": "Bildmodell", "dall-e-3": "Bildmodell", "flux.2-pro": "Bildmodell",
+		"whisper": "Audio", "gpt-4o-realtime-preview": "Audio", "gpt-4o-transcribe": "Audio", "gpt-4o-mini-tts": "Audio",
+		"gpt-5-pro": "Responses", "gpt-5.1-codex": "Responses", "gpt-35-turbo-instruct": "Legacy", "o1-pro": "unbekannt",
+	} {
+		format := "OpenAI"
+		if strings.HasPrefix(model, "flux") {
+			format = "BlackForestLabs"
+		}
+		ok, got := classify(armDeploymentFor(model, "Succeeded", format, nil))
+		if ok || !strings.Contains(got, reason) {
+			t.Errorf("%s: usable=%v reason=%q, want reason containing %q", model, ok, got, reason)
+		}
+	}
+	if ok, got := classify(armDeploymentFor("claude-sonnet", "Succeeded", "Anthropic", nil)); ok || !strings.Contains(got, "Anthropic") {
+		t.Errorf("Anthropic-native models need another API: %v %q", ok, got)
+	}
+	if ok, got := classify(armDeploymentFor("gpt-4o", "Creating", "OpenAI", nil)); ok || got == "" {
 		t.Errorf("deployment still being created must not be selectable")
 	}
-	if ok, _ := chatCapable(deployment("claude-sonnet", "Succeeded", "Anthropic")); ok {
-		t.Errorf("Anthropic-native models need another API")
+	batch := armDeploymentFor("gpt-4o", "Succeeded", "OpenAI", nil)
+	batch.SKU.Name = "GlobalBatch"
+	if ok, _ := classify(batch); ok {
+		t.Errorf("batch deployments are not selectable")
+	}
+}
+
+func TestClassifyUnknownModelsNeedChatMetadata(t *testing.T) {
+	ok, reason := classify(armDeploymentFor("gpt-9-future", "Succeeded", "OpenAI", nil))
+	if ok || !strings.Contains(reason, "catalog.go") {
+		t.Errorf("unknown model without metadata: %v %q", ok, reason)
+	}
+	if ok, reason := classify(armDeploymentFor("gpt-9-future", "Succeeded", "OpenAI", map[string]string{"chatCompletion": "true"})); !ok {
+		t.Errorf("unknown model that advertises chat must be selectable: %s", reason)
+	}
+	if ok, _ := classify(armDeploymentFor("gpt-9-future", "Succeeded", "OpenAI", map[string]string{"chatCompletion": "false"})); ok {
+		t.Errorf("unknown model with chatCompletion=false must not be selectable")
+	}
+	if ok, _ := classify(armDeploymentFor("new-vendor-model", "Succeeded", "NewVendor", map[string]string{"chatCompletion": "true"})); ok {
+		t.Errorf("advertised chat is only trusted on formats known here")
+	}
+}
+
+func TestClassifyExplicitChatCompletionFalseWinsOverProfile(t *testing.T) {
+	ok, reason := classify(armDeploymentFor("gpt-6.3-astra", "Succeeded", "OpenAI", map[string]string{"chatCompletion": "false"}))
+	if ok || !strings.Contains(reason, "chatCompletion=false") {
+		t.Errorf("got %v %q", ok, reason)
+	}
+	if ok, _ := classify(armDeploymentFor("gpt-6.3-astra", "Succeeded", "OpenAI", map[string]string{"chatCompletion": "true", "vision": "true"})); !ok {
+		t.Errorf("explicit chatCompletion=true must stay selectable")
+	}
+}
+
+func TestUsesResponsesLikeAIUI(t *testing.T) {
+	for model, want := range map[string]bool{
+		"gpt-6-astra": true, "gpt-6.2-astra": true, "gpt-6.3-astra": true, "GPT-6.3-Astra-2026-09-01": true,
+		"gpt-5.5": true, "gpt-5.5-mini": true, "gpt-5.6-sol": true, "gpt-5.6-luna": true,
+		"gpt-5.4": false, "gpt-5.1": false, "gpt-4o": false, "o4-mini": false, "phi-4-mini-instruct": false, "": false,
+	} {
+		if got := UsesResponses(model); got != want {
+			t.Errorf("%q: %v, want %v", model, got, want)
+		}
+	}
+	if LowestReasoningEffort("gpt-6.3-astra") != "low" || LowestReasoningEffort("gpt-5.6-sol") != "none" {
+		t.Errorf("lowest reasoning effort per family")
 	}
 }
 

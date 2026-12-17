@@ -19,6 +19,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/daknoblo/transfer/internal/foundry"
 )
 
 const (
@@ -49,6 +51,9 @@ type Settings struct {
 	// Authorize replaces the API key for identity-based access (Foundry mode). It is
 	// set at runtime only and never persisted.
 	Authorize func(*http.Request) error `json:"-"`
+	// ModelIdentity is the model behind the Foundry deployment (runtime only); it
+	// decides between Responses and Chat Completions. Empty means Model.
+	ModelIdentity string `json:"-"`
 }
 
 // StatusError reports a non-2xx answer without reflecting the remote body.
@@ -144,6 +149,27 @@ func (s Settings) chatURL() (string, error) {
 	return u.String(), nil
 }
 
+// responses reports whether the Foundry model is addressed via the Responses
+// API; only the OpenAI v1 surface of Foundry does that.
+func (s Settings) responses() bool {
+	if s.Provider != ProviderFoundry {
+		return false
+	}
+	model := s.ModelIdentity
+	if model == "" {
+		model = s.Model
+	}
+	return foundry.UsesResponses(model)
+}
+
+func (s Settings) responsesURL() (string, error) {
+	target, err := s.chatURL()
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSuffix(target, "/chat/completions") + "/responses", nil
+}
+
 // Client performs chat requests. Redirects are refused because the API key
 // travels in custom headers that Go would copy to another host.
 type Client struct {
@@ -183,14 +209,90 @@ type chatMessage struct {
 	Content string `json:"content"`
 }
 
+// complete asks for a short answer. GPT-6/5.5/5.6 models in Foundry use the
+// Responses API with the lowest reasoning effort; everything else uses Chat
+// Completions. Only an HTTP rejection of the reasoning effort is retried.
 func (c *Client) complete(ctx context.Context, s Settings, system, user string, maxTokens int) (string, error) {
-	target, err := s.chatURL()
+	if !s.responses() {
+		return c.send(ctx, s, s.chatURL, map[string]any{
+			"messages":              []chatMessage{{"system", system}, {"user", user}},
+			"max_completion_tokens": maxTokens,
+		}, parseChat)
+	}
+	model := s.ModelIdentity
+	if model == "" {
+		model = s.Model
+	}
+	efforts := []string{foundry.LowestReasoningEffort(model)}
+	if efforts[0] != "low" {
+		efforts = append(efforts, "low")
+	}
+	var out string
+	var err error
+	for _, effort := range efforts {
+		out, err = c.send(ctx, s, s.responsesURL, map[string]any{
+			"instructions":      system,
+			"input":             user,
+			"max_output_tokens": max(maxTokens, 16),
+			"reasoning":         map[string]string{"effort": effort},
+			"store":             false,
+		}, parseResponses)
+		var status StatusError
+		if !errors.As(err, &status) || status.Code != http.StatusBadRequest {
+			break
+		}
+	}
+	return out, err
+}
+
+func parseChat(raw []byte) (string, error) {
+	var parsed struct {
+		Choices []struct {
+			Message struct {
+				Content string `json:"content"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+	if err := json.Unmarshal(raw, &parsed); err != nil || len(parsed.Choices) == 0 {
+		return "", errors.New("Antwort des Endpunkts ist ungültig")
+	}
+	return parsed.Choices[0].Message.Content, nil
+}
+
+// parseResponses collects the text of the message items. An incomplete answer
+// (token limit hit) still yields what was written; a failed one is an error.
+func parseResponses(raw []byte) (string, error) {
+	var parsed struct {
+		Status string `json:"status"`
+		Output []struct {
+			Type    string `json:"type"`
+			Content []struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"output"`
+	}
+	if err := json.Unmarshal(raw, &parsed); err != nil || parsed.Status == "failed" || parsed.Status == "cancelled" || (parsed.Status == "" && len(parsed.Output) == 0) {
+		return "", errors.New("Antwort des Endpunkts ist ungültig")
+	}
+	var text strings.Builder
+	for _, item := range parsed.Output {
+		if item.Type != "message" {
+			continue
+		}
+		for _, part := range item.Content {
+			if part.Type == "output_text" {
+				text.WriteString(part.Text)
+			}
+		}
+	}
+	return text.String(), nil
+}
+
+func (c *Client) send(ctx context.Context, s Settings, targetURL func() (string, error), body map[string]any, parse func([]byte) (string, error)) (string, error) {
+	target, err := targetURL()
 	if err != nil {
 		return "", err
-	}
-	body := map[string]any{
-		"messages":              []chatMessage{{"system", system}, {"user", user}},
-		"max_completion_tokens": maxTokens,
 	}
 	if s.Provider != ProviderAzure {
 		body["model"] = s.Model
@@ -233,17 +335,7 @@ func (c *Client) complete(ctx context.Context, s Settings, system, user string, 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return "", StatusError{resp.StatusCode}
 	}
-	var parsed struct {
-		Choices []struct {
-			Message struct {
-				Content string `json:"content"`
-			} `json:"message"`
-		} `json:"choices"`
-	}
-	if err := json.Unmarshal(raw, &parsed); err != nil || len(parsed.Choices) == 0 {
-		return "", errors.New("Antwort des Endpunkts ist ungültig")
-	}
-	return parsed.Choices[0].Message.Content, nil
+	return parse(raw)
 }
 
 // Ping verifies reachability and credentials. Only the HTTP status matters; a

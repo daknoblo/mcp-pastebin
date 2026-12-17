@@ -76,6 +76,12 @@ and the chat request. Only the on/off switch and the chosen deployment are store
 untouched manual fields). A pinned `AZURE_ENDPOINT` must match the endpoints the resource reports,
 and the token is never sent to hosts other than ARM and that endpoint; error texts are derived
 from status codes only, never from remote bodies.
+Which deployments are selectable is decided like in ai-ui by an explicit model profile
+table (`modelProfiles`, `internal/foundry/catalog.go`; ARM capabilities are only a hint
+because new models omit them). New models must be added to that table. GPT-6.x, GPT-5.5
+and GPT-5.6 models (`foundry.UsesResponses`) are called via the Responses API
+(`/openai/v1/responses`, lowest reasoning effort, no temperature), all others via Chat
+Completions; the model behind the saved deployment is looked up in the discovery snapshot.
 A request sends a system prompt plus at most the first 4,000 characters of the
 content, has a 10-second timeout and at most two run concurrently. Content is
 never logged. When no endpoint is configured, it is busy, times out or fails, a

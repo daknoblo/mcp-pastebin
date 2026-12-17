@@ -69,6 +69,16 @@ func (s Snapshot) Has(name string) bool {
 	return false
 }
 
+// Model returns the model behind a deployment name, or "" when it is not listed.
+func (s Snapshot) Model(name string) string {
+	for _, d := range s.Deployments {
+		if d.Name == name {
+			return d.Model
+		}
+	}
+	return ""
+}
+
 type Kind int
 
 const (
@@ -109,7 +119,8 @@ type Client struct {
 	endpointAt time.Time
 	snapshot   Snapshot
 
-	refresh sync.Mutex
+	refresh  sync.Mutex
+	lookupAt time.Time
 }
 
 type token struct {
@@ -177,6 +188,30 @@ func (c *Client) Snapshot() Snapshot {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.snapshot
+}
+
+// ModelIdentity returns the model behind a deployment, which decides the API
+// used for it. A deployment that is not in the snapshot yet (e.g. after a
+// restart) triggers one discovery, at most once a minute; if that fails the
+// deployment name stands in, since names usually equal the model.
+func (c *Client) ModelIdentity(ctx context.Context, deployment string) string {
+	if model := c.Snapshot().Model(deployment); model != "" {
+		return model
+	}
+	c.mu.Lock()
+	retry := time.Since(c.lookupAt) > time.Minute
+	if retry {
+		c.lookupAt = time.Now()
+	}
+	c.mu.Unlock()
+	if retry {
+		if snap, err := c.Refresh(ctx); err == nil {
+			if model := snap.Model(deployment); model != "" {
+				return model
+			}
+		}
+	}
+	return deployment
 }
 
 // KnownEndpoint returns the endpoint known so far (pinned or discovered) without network access.
@@ -338,23 +373,6 @@ func (c *Client) Endpoint(ctx context.Context) (string, error) {
 	return c.account(ctx)
 }
 
-type armDeployment struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	SKU  struct {
-		Name string `json:"name"`
-	} `json:"sku"`
-	Properties struct {
-		Model struct {
-			Name    string `json:"name"`
-			Version string `json:"version"`
-			Format  string `json:"format"`
-		} `json:"model"`
-		ProvisioningState string            `json:"provisioningState"`
-		Capabilities      map[string]string `json:"capabilities"`
-	} `json:"properties"`
-}
-
 // Refresh reads endpoint and deployments from ARM and stores them as the snapshot.
 func (c *Client) Refresh(ctx context.Context) (Snapshot, error) {
 	c.refresh.Lock()
@@ -382,7 +400,7 @@ func (c *Client) Refresh(ctx context.Context) (Snapshot, error) {
 				return Snapshot{}, fail(KindOther, 0, "Die Deployment-Liste von Azure enthält ungültige oder doppelte Namen.")
 			}
 			seen[strings.ToLower(raw.Name)] = true
-			usable, reason := chatCapable(raw)
+			usable, reason := classify(raw)
 			deployments = append(deployments, Deployment{Name: raw.Name, Model: raw.Properties.Model.Name, Version: raw.Properties.Model.Version, Usable: usable, Reason: reason})
 		}
 		next = ""
@@ -420,37 +438,6 @@ func (c *Client) nextPage(raw string) (string, error) {
 	query.Set("api-version", apiVersion)
 	next.RawQuery = query.Encode()
 	return next.String(), nil
-}
-
-// chatCapable is a conservative filter: models that are known to need another
-// API (embeddings, audio, images, Responses-only) are listed but not selectable.
-func chatCapable(d armDeployment) (bool, string) {
-	model := strings.ToLower(d.Properties.Model.Name)
-	format := strings.ToLower(d.Properties.Model.Format)
-	if !strings.EqualFold(d.Properties.ProvisioningState, "Succeeded") {
-		return false, "Bereitstellung nicht abgeschlossen"
-	}
-	if strings.Contains(strings.ToLower(d.SKU.Name), "batch") {
-		return false, "Batch-Deployment"
-	}
-	if format == "anthropic" || strings.HasPrefix(model, "claude-") {
-		return false, "Anthropic-Modell"
-	}
-	for _, token := range strings.FieldsFunc(model, func(r rune) bool { return r == '-' || r == '_' || r == '.' }) {
-		switch token {
-		case "embedding", "embeddings", "embed", "whisper", "tts", "audio", "realtime", "transcribe", "image", "sora", "dall", "flux", "codex", "instruct":
-			return false, "kein Chat-Modell"
-		}
-	}
-	if strings.HasPrefix(model, "text-embedding") || strings.HasPrefix(model, "dall-e") || strings.HasSuffix(model, "-pro") {
-		return false, "kein Chat-Modell"
-	}
-	for key, value := range d.Properties.Capabilities {
-		if strings.EqualFold(key, "chatCompletion") && !strings.EqualFold(value, "true") {
-			return false, "kein Chat-Modell"
-		}
-	}
-	return true, ""
 }
 
 func ValidateResourceID(raw string) error {
