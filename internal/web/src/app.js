@@ -764,12 +764,19 @@ function renderFoundryOptions(foundry, keep) {
   const select = $("foundry-deployment");
   select.replaceChildren(Object.assign(element("option", "", "– Deployment wählen –"), { value: "" }));
   const known = new Set();
+  // Selectable deployments come first; the others follow greyed out with the reason why.
+  const unavailable = element("optgroup");
+  unavailable.label = "Nicht wählbar";
   for (const deployment of foundry.deployments) {
     known.add(deployment.name);
-    const label = deployment.usable ? deployment.name : `${deployment.name} (nicht geeignet: ${deployment.reason})`;
-    const option = Object.assign(element("option", "", label), { value: deployment.name, disabled: !deployment.usable });
-    select.append(option);
+    if (deployment.usable) {
+      select.append(Object.assign(element("option", "", deployment.name), { value: deployment.name }));
+    } else {
+      const label = `${deployment.name} (${deployment.model || "unbekanntes Modell"}): ${deployment.reason}`;
+      unavailable.append(Object.assign(element("option", "", label), { value: deployment.name, disabled: true }));
+    }
   }
+  if (unavailable.children.length) select.append(unavailable);
   if (keep && !known.has(keep)) select.append(Object.assign(element("option", "", `${keep} (gespeichert, noch nicht bestätigt)`), { value: keep }));
   select.value = keep || "";
   $("foundry-deployment-help").textContent = foundry.refreshed_at

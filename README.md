@@ -158,6 +158,16 @@ und sind gesperrt; die manuellen Felder entfallen, bleiben aber unangetastet ges
 nur in der Umgebung, wird weder gespeichert noch angezeigt noch protokolliert. Ist die Konfiguration
 unvollständig, zeigt die Einstellungsseite, welche Variable fehlt; Titel kommen dann lokal.
 
+Welche Deployments wählbar sind, entscheidet wie in ai-ui eine **Profil-Tabelle** (`modelProfiles` in
+`internal/foundry/catalog.go`), weil ARM bei neuen Modellen Capability-Metadaten weglässt oder unvollständig
+liefert; die ARM-Capabilities sind nur ein Zusatzhinweis (`chatCompletion=false` sperrt, `chatCompletion=true`
+macht ein unbekanntes Modell auf einem bekannten Format wählbar). Nicht wählbare Deployments (Embedding, Bild,
+Audio/Realtime, Pro/Codex, Anthropic, Batch, unbekannte Modelle) stehen in der Auswahl darunter ausgegraut mit
+Grund. Modelle der Familien GPT-6 (Astra), GPT-5.5 und GPT-5.6 spricht transfer für Titel und „Verbindung
+testen“ über die **Responses-API** an (niedrigste Reasoning-Stufe, kurze Ausgabe), alle anderen über Chat
+Completions. **Ein neues Modell muss wie in ai-ui in `modelProfiles` eingetragen werden** (und bei Responses-Pflicht
+in `UsesResponses`), sonst erscheint es mit dem Grund „unbekanntes Modell“ ausgegraut.
+
 **Manueller Modus** (ohne `AZURE_RESOURCE_ID`): Provider, Endpunkt, Modell/Deployment und API-Key in den
 Einstellungen, wie bisher (Key verschlüsselt gespeichert, nie wieder angezeigt).
 

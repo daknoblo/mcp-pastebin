@@ -190,3 +190,127 @@ func TestLinkLocalTargetsAreRefused(t *testing.T) {
 		t.Fatalf("link-local target was not refused: %v", err)
 	}
 }
+
+func responsesReply(w http.ResponseWriter, status, text string) {
+	_ = json.NewEncoder(w).Encode(map[string]any{"status": status, "output": []any{
+		map[string]any{"type": "reasoning", "summary": []any{}},
+		map[string]any{"type": "message", "content": []any{map[string]any{"type": "output_text", "text": text}}},
+	}})
+}
+
+func TestTitleUsesResponsesForGPT6AndGPT55Family(t *testing.T) {
+	for model, effort := range map[string]string{"gpt-6.3-astra": "low", "gpt-6-astra": "low", "gpt-5.6-sol": "none", "gpt-5.5": "none"} {
+		var sent map[string]any
+		var gotPath, gotAuth string
+		srv := chatServer(t, func(w http.ResponseWriter, r *http.Request, body map[string]any) {
+			sent, gotPath, gotAuth = body, r.URL.Path, r.Header.Get("api-key")
+			responsesReply(w, "completed", "\"Serverumzug planen.\"")
+		})
+		s := Settings{Enabled: true, Provider: ProviderFoundry, Endpoint: srv.URL + "/openai/v1", Model: "my-deployment", ModelIdentity: model, APIKey: "az"}
+		title, fromAI, err := NewClient().Title(context.Background(), s, "Inhalt")
+		if err != nil || !fromAI || title != "Serverumzug planen" {
+			t.Fatalf("%s: %q %v %v", model, title, fromAI, err)
+		}
+		reasoning, _ := sent["reasoning"].(map[string]any)
+		if gotPath != "/openai/v1/responses" || gotAuth != "az" || sent["model"] != "my-deployment" || reasoning["effort"] != effort ||
+			sent["input"] != "Inhalt" || sent["max_output_tokens"] != float64(1024) || sent["store"] != false || sent["messages"] != nil || sent["temperature"] != nil {
+			t.Fatalf("%s: path=%q body=%v", model, gotPath, sent)
+		}
+	}
+}
+
+func TestChatCompletionsStayInUseForOtherFoundryModels(t *testing.T) {
+	var gotPath string
+	srv := chatServer(t, func(w http.ResponseWriter, r *http.Request, _ map[string]any) {
+		gotPath = r.URL.Path
+		reply(w, "Titel")
+	})
+	for _, model := range []string{"gpt-4o", "gpt-5.4", "phi-4-mini-instruct", ""} {
+		s := Settings{Enabled: true, Provider: ProviderFoundry, Endpoint: srv.URL, Model: "dep", ModelIdentity: model, APIKey: "az"}
+		if _, fromAI, err := NewClient().Title(context.Background(), s, "x"); err != nil || !fromAI || gotPath != "/openai/v1/chat/completions" {
+			t.Fatalf("%q: path=%q fromAI=%v err=%v", model, gotPath, fromAI, err)
+		}
+	}
+	// Manual providers are never switched to Responses, even for a matching model name.
+	s := Settings{Enabled: true, Provider: ProviderOpenAI, Endpoint: srv.URL + "/v1", Model: "gpt-5.5"}
+	if _, _, err := NewClient().Title(context.Background(), s, "x"); err != nil || gotPath != "/v1/chat/completions" {
+		t.Fatalf("openai provider: path=%q err=%v", gotPath, err)
+	}
+}
+
+func TestResponsesDeploymentNameStandsInForUnknownIdentity(t *testing.T) {
+	var gotPath string
+	srv := chatServer(t, func(w http.ResponseWriter, r *http.Request, _ map[string]any) {
+		gotPath = r.URL.Path
+		responsesReply(w, "completed", "Titel")
+	})
+	s := Settings{Enabled: true, Provider: ProviderFoundry, Endpoint: srv.URL, Model: "gpt-6.3-astra", APIKey: "az"}
+	if _, fromAI, err := NewClient().Title(context.Background(), s, "x"); err != nil || !fromAI || gotPath != "/openai/v1/responses" {
+		t.Fatalf("path=%q fromAI=%v err=%v", gotPath, fromAI, err)
+	}
+}
+
+func TestResponsesRetriesRejectedEffortOnceWithLow(t *testing.T) {
+	var efforts []string
+	srv := chatServer(t, func(w http.ResponseWriter, _ *http.Request, body map[string]any) {
+		effort := body["reasoning"].(map[string]any)["effort"].(string)
+		efforts = append(efforts, effort)
+		if effort == "none" {
+			http.Error(w, "unsupported", http.StatusBadRequest)
+			return
+		}
+		responsesReply(w, "completed", "Titel")
+	})
+	s := Settings{Enabled: true, Provider: ProviderFoundry, Endpoint: srv.URL, Model: "d", ModelIdentity: "gpt-5.6-luna", APIKey: "az"}
+	if title, fromAI, err := NewClient().Title(context.Background(), s, "x"); err != nil || !fromAI || title != "Titel" || strings.Join(efforts, ",") != "none,low" {
+		t.Fatalf("%q %v %v efforts=%v", title, fromAI, err, efforts)
+	}
+}
+
+func TestResponsesFailuresFallBackToLocalTitle(t *testing.T) {
+	content := "# Wochenplanung\n\nMontag"
+	s := Settings{Enabled: true, Provider: ProviderFoundry, Model: "d", ModelIdentity: "gpt-6.3-astra", APIKey: "az"}
+	for name, handler := range map[string]func(http.ResponseWriter, *http.Request, map[string]any){
+		"http error": func(w http.ResponseWriter, _ *http.Request, _ map[string]any) { http.Error(w, "kaputt", 500) },
+		"failed":     func(w http.ResponseWriter, _ *http.Request, _ map[string]any) { responsesReply(w, "failed", "x") },
+		"no text":    func(w http.ResponseWriter, _ *http.Request, _ map[string]any) { responsesReply(w, "incomplete", "") },
+		"not json":   func(w http.ResponseWriter, _ *http.Request, _ map[string]any) { _, _ = w.Write([]byte("<html>")) },
+		"chat shape": func(w http.ResponseWriter, _ *http.Request, _ map[string]any) { reply(w, "x") },
+	} {
+		s.Endpoint = chatServer(t, handler).URL
+		if title, fromAI, err := NewClient().Title(context.Background(), s, content); title != "Wochenplanung" || fromAI || err == nil {
+			t.Errorf("%s: %q %v %v", name, title, fromAI, err)
+		}
+	}
+	slow := chatServer(t, func(w http.ResponseWriter, r *http.Request, _ map[string]any) {
+		select {
+		case <-r.Context().Done():
+		case <-time.After(3 * time.Second):
+		}
+	})
+	old := Timeout
+	Timeout = 100 * time.Millisecond
+	t.Cleanup(func() { Timeout = old })
+	s.Endpoint = slow.URL
+	start := time.Now()
+	if title, fromAI, err := NewClient().Title(context.Background(), s, content); title != "Wochenplanung" || fromAI || err == nil || time.Since(start) > 2*time.Second {
+		t.Fatalf("timeout: %q %v %v after %v", title, fromAI, err, time.Since(start))
+	}
+}
+
+func TestPingUsesResponsesWhenRequired(t *testing.T) {
+	var gotPath string
+	srv := chatServer(t, func(w http.ResponseWriter, r *http.Request, body map[string]any) {
+		gotPath = r.URL.Path
+		responsesReply(w, "incomplete", "")
+	})
+	s := Settings{Enabled: true, Provider: ProviderFoundry, Endpoint: srv.URL, Model: "d", ModelIdentity: "gpt-6.2-astra", APIKey: "az"}
+	if err := NewClient().Ping(context.Background(), s); err != nil || gotPath != "/openai/v1/responses" {
+		t.Fatalf("path=%q err=%v", gotPath, err)
+	}
+	denied := chatServer(t, func(w http.ResponseWriter, _ *http.Request, _ map[string]any) { http.Error(w, "no", 403) })
+	s.Endpoint = denied.URL
+	if err := NewClient().Ping(context.Background(), s); err == nil || err.Error() != "Endpunkt antwortete mit HTTP 403" {
+		t.Fatalf("got %v", err)
+	}
+}
