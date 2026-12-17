@@ -45,8 +45,11 @@ type Settings struct {
 	Model      string `json:"model"`
 	APIVersion string `json:"api_version,omitempty"`
 	APIKey     string `json:"api_key,omitempty"`
-	// Deployment is the deployment chosen in Foundry mode; manual fields stay untouched.
+	// Deployment and Account identify the deployment chosen in Foundry mode (the
+	// same name can exist in several accounts); manual fields stay untouched.
+	// An empty Account is a selection saved before accounts existed.
 	Deployment string `json:"deployment,omitempty"`
+	Account    string `json:"account,omitempty"`
 
 	// Authorize replaces the API key for identity-based access (Foundry mode). It is
 	// set at runtime only and never persisted.
@@ -70,6 +73,7 @@ func (s Settings) Normalize() (Settings, error) {
 	s.APIVersion = strings.TrimSpace(s.APIVersion)
 	s.APIKey = strings.TrimSpace(s.APIKey)
 	s.Deployment = strings.TrimSpace(s.Deployment)
+	s.Account = strings.TrimSpace(s.Account)
 	if s.Provider == "" {
 		s.Provider = ProviderOpenAI
 	}
@@ -86,7 +90,7 @@ func (s Settings) Normalize() (Settings, error) {
 	if len(s.APIKey) > 4096 || strings.ContainsAny(s.APIKey, "\r\n\x00") {
 		return s, errors.New("Ungültiger API-Key")
 	}
-	if len(s.Model) > 200 || len(s.APIVersion) > 40 || len(s.Deployment) > 200 {
+	if len(s.Model) > 200 || len(s.APIVersion) > 40 || len(s.Deployment) > 200 || len(s.Account) > 200 {
 		return s, errors.New("Modell oder API-Version ist zu lang")
 	}
 	if !s.Enabled && s.Endpoint == "" && s.Model == "" {

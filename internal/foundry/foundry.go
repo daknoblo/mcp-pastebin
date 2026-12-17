@@ -1,9 +1,12 @@
-// Package foundry lets transfer call an Azure AI Foundry / Azure OpenAI account
+// Package foundry lets transfer call Azure AI Foundry / Azure OpenAI accounts
 // with a service principal, the same way ai-ui and forecast-tool do: a
 // client-credentials token (no SDK, no CLI) authorizes both the Azure Resource
-// Manager (ARM) metadata calls that discover the endpoint and the deployments
-// and the inference call itself. Error values carry German, user-facing text
-// and never contain secrets, tokens or remote response bodies.
+// Manager (ARM) metadata calls that discover endpoints and deployments and the
+// inference call itself. AZURE_RESOURCE_ID anchors one account; like ai-ui, all
+// OpenAI/AIServices accounts of its resource group are discovered as well, so
+// deployments in other accounts and regions work without reconfiguration.
+// Error values carry German, user-facing text and never contain secrets,
+// tokens or remote response bodies.
 package foundry
 
 import (
@@ -16,6 +19,7 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -28,11 +32,21 @@ const (
 	maxResponseBytes = 4 << 20
 	maxPages         = 20
 	maxDeployments   = 2000
+	maxAccounts      = 256
+	maxAttempts      = 3
+	maxRetryDelay    = 5 * time.Second
+	maxConcurrent    = 4
 	endpointTTL      = time.Hour
 )
 
-// Timeout bounds one token or ARM request. Tests shorten it.
-var Timeout = 20 * time.Second
+// Timeout bounds one token or ARM request attempt. GroupTimeout bounds a whole
+// discovery over all accounts. RetryDelay is the base wait before a repeated
+// attempt after a transient error. Tests shorten them.
+var (
+	Timeout      = 20 * time.Second
+	GroupTimeout = 45 * time.Second
+	RetryDelay   = 500 * time.Millisecond
+)
 
 // Identity is the explicit service principal; it is never read from files or the CLI.
 type Identity struct {
@@ -44,7 +58,9 @@ type Identity struct {
 }
 
 // Deployment is one ARM deployment with a verdict whether it can answer chat requests.
+// A deployment is identified by its account and its name; the same name can exist in several accounts.
 type Deployment struct {
+	Account string `json:"account"`
 	Name    string `json:"name"`
 	Model   string `json:"model"`
 	Version string `json:"version,omitempty"`
@@ -52,31 +68,90 @@ type Deployment struct {
 	Reason  string `json:"reason,omitempty"`
 }
 
-// Snapshot is the result of the last successful discovery.
+// Key identifies the deployment across accounts; names never contain "/".
+func (d Deployment) Key() string { return d.Account + "/" + d.Name }
+
+// Account is one discovered Cognitive Services account with its own endpoint.
+type Account struct {
+	ID          string       `json:"id"`
+	Name        string       `json:"name"`
+	Location    string       `json:"location,omitempty"`
+	Endpoint    string       `json:"endpoint"`
+	Deployments []Deployment `json:"deployments"`
+	RefreshedAt time.Time    `json:"refreshed_at"`
+}
+
+// Snapshot is the last good discovery. Warnings explain accounts or listings
+// that could not be read; their last known data stays in the snapshot.
 type Snapshot struct {
-	Endpoint    string
-	Deployments []Deployment
+	AnchorID    string
+	Accounts    []Account
+	Warnings    []string
 	RefreshedAt time.Time
 }
 
-// Has reports whether the snapshot lists a chat-capable deployment of that name.
-func (s Snapshot) Has(name string) bool {
-	for _, d := range s.Deployments {
-		if d.Name == name {
-			return d.Usable
-		}
+// Deployments lists the deployments of all accounts, sorted by name and account.
+func (s Snapshot) Deployments() []Deployment {
+	out := []Deployment{}
+	for _, a := range s.Accounts {
+		out = append(out, a.Deployments...)
 	}
-	return false
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Name != out[j].Name {
+			return out[i].Name < out[j].Name
+		}
+		return out[i].Account < out[j].Account
+	})
+	return out
 }
 
-// Model returns the model behind a deployment name, or "" when it is not listed.
-func (s Snapshot) Model(name string) string {
-	for _, d := range s.Deployments {
-		if d.Name == name {
-			return d.Model
+// Find looks a deployment up by account and name. Without an account (a
+// selection saved before accounts existed) the anchor account wins, otherwise
+// the name must be unique across accounts; ambiguous reports several matches.
+func (s Snapshot) Find(account, name string) (a Account, d Deployment, found, ambiguous bool) {
+	var matches []struct {
+		a Account
+		d Deployment
+	}
+	for _, candidate := range s.Accounts {
+		if account != "" && !strings.EqualFold(candidate.Name, account) {
+			continue
+		}
+		for _, dep := range candidate.Deployments {
+			if dep.Name == name {
+				matches = append(matches, struct {
+					a Account
+					d Deployment
+				}{candidate, dep})
+			}
 		}
 	}
-	return ""
+	for _, m := range matches {
+		if account == "" && strings.EqualFold(m.a.ID, s.AnchorID) {
+			return m.a, m.d, true, false
+		}
+	}
+	switch len(matches) {
+	case 0:
+		return Account{}, Deployment{}, false, false
+	case 1:
+		return matches[0].a, matches[0].d, true, false
+	}
+	return Account{}, Deployment{}, false, true
+}
+
+// Has reports whether the snapshot lists a chat-capable deployment of that account and name.
+func (s Snapshot) Has(account, name string) bool {
+	_, d, found, _ := s.Find(account, name)
+	return found && d.Usable
+}
+
+// Target is where a chat request for a selected deployment goes: the endpoint
+// of the account that holds the deployment.
+type Target struct {
+	Account  string
+	Endpoint string
+	Model    string
 }
 
 type Kind int
@@ -113,14 +188,15 @@ type Client struct {
 	armURL    string
 	allowHTTP bool
 
-	mu         sync.Mutex
-	tokens     map[string]token
-	endpoint   string
-	endpointAt time.Time
-	snapshot   Snapshot
+	mu       sync.Mutex
+	tokens   map[string]token
+	snapshot Snapshot
+	// verified holds the scheme://host of every endpoint that ARM reported for
+	// an account of the group; requests are only signed for those.
+	verified map[string]bool
+	lookupAt map[string]time.Time
 
-	refresh  sync.Mutex
-	lookupAt time.Time
+	refresh sync.Mutex
 }
 
 type token struct {
@@ -163,6 +239,8 @@ func New(id Identity, opts ...Option) (*Client, error) {
 		loginURL: "https://login.microsoftonline.com",
 		armURL:   "https://management.azure.com",
 		tokens:   map[string]token{},
+		verified: map[string]bool{},
+		lookupAt: map[string]time.Time{},
 		http: &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		}},
@@ -188,37 +266,6 @@ func (c *Client) Snapshot() Snapshot {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.snapshot
-}
-
-// ModelIdentity returns the model behind a deployment, which decides the API
-// used for it. A deployment that is not in the snapshot yet (e.g. after a
-// restart) triggers one discovery, at most once a minute; if that fails the
-// deployment name stands in, since names usually equal the model.
-func (c *Client) ModelIdentity(ctx context.Context, deployment string) string {
-	if model := c.Snapshot().Model(deployment); model != "" {
-		return model
-	}
-	c.mu.Lock()
-	retry := time.Since(c.lookupAt) > time.Minute
-	if retry {
-		c.lookupAt = time.Now()
-	}
-	c.mu.Unlock()
-	if retry {
-		if snap, err := c.Refresh(ctx); err == nil {
-			if model := snap.Model(deployment); model != "" {
-				return model
-			}
-		}
-	}
-	return deployment
-}
-
-// KnownEndpoint returns the endpoint known so far (pinned or discovered) without network access.
-func (c *Client) KnownEndpoint() string {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.endpoint
 }
 
 func (c *Client) token(ctx context.Context, scope string) (string, error) {
@@ -274,8 +321,13 @@ func (c *Client) token(ctx context.Context, scope string) (string, error) {
 	return parsed.AccessToken, nil
 }
 
-// Authorize adds the inference token to a chat request and replaces any other credentials.
+// Authorize adds the inference token to a chat request and replaces any other
+// credentials. It only signs for endpoints that ARM reported for an account of
+// the configured resource group.
 func (c *Client) Authorize(req *http.Request) error {
+	if !c.isVerified(req.URL) {
+		return fail(KindEndpoint, 0, "Das Ziel der Anfrage ist kein von Azure für die Konten der Ressourcengruppe gemeldeter Endpunkt; es wird nicht angemeldet.")
+	}
 	t, err := c.token(req.Context(), InferenceScope)
 	if err != nil {
 		return err
@@ -296,148 +348,86 @@ func transportError(ctx context.Context, err error, what string) error {
 	return fail(KindUnreachable, 0, what+" ist nicht erreichbar. Netzwerk und Firewall des Servers prüfen.")
 }
 
+// armGet reads one ARM document. Transient failures (timeouts, 408, 429, 5xx)
+// are repeated a few times with a short pause.
 func (c *Client) armGet(ctx context.Context, rawURL string, target any) error {
+	var err error
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		var wait time.Duration
+		var transient bool
+		if wait, transient, err = c.armGetOnce(ctx, rawURL, target); err == nil || !transient || attempt == maxAttempts-1 {
+			return err
+		}
+		if wait <= 0 {
+			wait = RetryDelay * time.Duration(attempt+1)
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			timer.Stop()
+			return err
+		}
+	}
+	return err
+}
+
+func (c *Client) armGetOnce(ctx context.Context, rawURL string, target any) (retryAfter time.Duration, transient bool, err error) {
 	t, err := c.token(ctx, armScope)
 	if err != nil {
-		return err
+		return 0, false, err
 	}
+	parent := ctx
 	ctx, cancel := context.WithTimeout(ctx, Timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
-		return fail(KindOther, 0, "Anfrage an Azure konnte nicht vorbereitet werden.")
+		return 0, false, fail(KindOther, 0, "Anfrage an Azure konnte nicht vorbereitet werden.")
 	}
 	req.Header.Set("Authorization", "Bearer "+t)
 	req.Header.Set("Accept", "application/json")
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return transportError(ctx, err, "Azure Resource Manager")
+		err = transportError(ctx, err, "Azure Resource Manager")
+		var fe *Error
+		return 0, errors.As(err, &fe) && fe.Kind == KindTimeout && parent.Err() == nil, err
 	}
 	defer resp.Body.Close()
 	switch {
 	case resp.StatusCode == http.StatusUnauthorized:
-		return fail(KindAuth, resp.StatusCode, authFailed)
+		return 0, false, fail(KindAuth, resp.StatusCode, authFailed)
 	case resp.StatusCode == http.StatusForbidden:
-		return fail(KindForbidden, resp.StatusCode, "Zugriff auf die Ressource verweigert. Für die Ermittlung von Endpunkt und Deployments braucht der Service Principal auf der Ressource mindestens die Rolle „Reader“ (neue Rollenzuweisungen brauchen einige Minuten).")
+		return 0, false, fail(KindForbidden, resp.StatusCode, "Zugriff auf die Ressource verweigert. Für die Ermittlung von Endpunkt und Deployments braucht der Service Principal auf der Ressource mindestens die Rolle „Reader“ (neue Rollenzuweisungen brauchen einige Minuten).")
 	case resp.StatusCode == http.StatusNotFound:
-		return fail(KindNotFound, resp.StatusCode, "Die Ressource wurde nicht gefunden. AZURE_RESOURCE_ID prüfen.")
+		return 0, false, fail(KindNotFound, resp.StatusCode, "Die Ressource wurde nicht gefunden. AZURE_RESOURCE_ID prüfen.")
 	case resp.StatusCode != http.StatusOK:
-		return fail(KindOther, resp.StatusCode, fmt.Sprintf("Azure Resource Manager antwortete mit HTTP %d.", resp.StatusCode))
+		err = fail(KindOther, resp.StatusCode, fmt.Sprintf("Azure Resource Manager antwortete mit HTTP %d.", resp.StatusCode))
+		switch resp.StatusCode {
+		case http.StatusRequestTimeout, http.StatusTooManyRequests, http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+			if seconds, convErr := strconv.Atoi(strings.TrimSpace(resp.Header.Get("Retry-After"))); convErr == nil && seconds > 0 {
+				if wait := time.Duration(seconds) * time.Second; wait <= maxRetryDelay {
+					return wait, true, err
+				}
+				return 0, false, err
+			}
+			return 0, true, err
+		}
+		return 0, false, err
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 	if err != nil {
-		return transportError(ctx, err, "Azure Resource Manager")
+		err = transportError(ctx, err, "Azure Resource Manager")
+		var fe *Error
+		return 0, errors.As(err, &fe) && fe.Kind == KindTimeout && parent.Err() == nil, err
 	}
 	if len(body) > maxResponseBytes || json.Unmarshal(body, target) != nil {
-		return fail(KindOther, 0, "Die Antwort von Azure Resource Manager ist ungültig oder zu groß.")
+		return 0, false, fail(KindOther, 0, "Die Antwort von Azure Resource Manager ist ungültig oder zu groß.")
 	}
-	return nil
+	return 0, false, nil
 }
 
 func (c *Client) resourceURL(path string) string {
 	return strings.TrimRight(c.armURL, "/") + path + "?" + url.Values{"api-version": {apiVersion}}.Encode()
-}
-
-type account struct {
-	ID         string            `json:"id"`
-	Properties accountProperties `json:"properties"`
-}
-
-func (c *Client) account(ctx context.Context) (string, error) {
-	var a account
-	if err := c.armGet(ctx, c.resourceURL(c.identity.ResourceID), &a); err != nil {
-		return "", err
-	}
-	if !strings.EqualFold(strings.TrimSuffix(a.ID, "/"), c.identity.ResourceID) {
-		return "", fail(KindOther, 0, "Die ARM-Antwort passt nicht zur konfigurierten Ressource.")
-	}
-	endpoint, err := selectEndpoint(a.Properties, c.identity.EndpointOverride, c.allowHTTP)
-	if err != nil {
-		return "", fail(KindEndpoint, 0, err.Error())
-	}
-	c.mu.Lock()
-	c.endpoint, c.endpointAt = endpoint, time.Now()
-	c.mu.Unlock()
-	return endpoint, nil
-}
-
-// Endpoint returns the OpenAI-compatible base URL (…/openai/v1) of the resource.
-// It is read from the ARM metadata and cached for an hour.
-func (c *Client) Endpoint(ctx context.Context) (string, error) {
-	c.mu.Lock()
-	endpoint, at := c.endpoint, c.endpointAt
-	c.mu.Unlock()
-	if endpoint != "" && time.Since(at) < endpointTTL {
-		return endpoint, nil
-	}
-	return c.account(ctx)
-}
-
-// Refresh reads endpoint and deployments from ARM and stores them as the snapshot.
-func (c *Client) Refresh(ctx context.Context) (Snapshot, error) {
-	c.refresh.Lock()
-	defer c.refresh.Unlock()
-	endpoint, err := c.account(ctx)
-	if err != nil {
-		return Snapshot{}, err
-	}
-	next := c.resourceURL(c.identity.ResourceID + "/deployments")
-	deployments := []Deployment{}
-	seen := map[string]bool{}
-	for page := 0; next != ""; page++ {
-		if page >= maxPages {
-			return Snapshot{}, fail(KindOther, 0, "Azure lieferte zu viele Deployment-Seiten.")
-		}
-		var response struct {
-			Value    []armDeployment `json:"value"`
-			NextLink string          `json:"nextLink"`
-		}
-		if err := c.armGet(ctx, next, &response); err != nil {
-			return Snapshot{}, err
-		}
-		for _, raw := range response.Value {
-			if !validSegment(raw.Name) || seen[strings.ToLower(raw.Name)] || len(deployments) >= maxDeployments {
-				return Snapshot{}, fail(KindOther, 0, "Die Deployment-Liste von Azure enthält ungültige oder doppelte Namen.")
-			}
-			seen[strings.ToLower(raw.Name)] = true
-			usable, reason := classify(raw)
-			deployments = append(deployments, Deployment{Name: raw.Name, Model: raw.Properties.Model.Name, Version: raw.Properties.Model.Version, Usable: usable, Reason: reason})
-		}
-		next = ""
-		if response.NextLink != "" {
-			if next, err = c.nextPage(response.NextLink); err != nil {
-				return Snapshot{}, err
-			}
-		}
-	}
-	sort.Slice(deployments, func(i, j int) bool { return deployments[i].Name < deployments[j].Name })
-	snap := Snapshot{Endpoint: endpoint, Deployments: deployments, RefreshedAt: time.Now().UTC()}
-	c.mu.Lock()
-	c.snapshot = snap
-	c.mu.Unlock()
-	return snap, nil
-}
-
-// nextPage accepts only a continuation of the same ARM deployments listing, so
-// the bearer token can never be sent to another host or path.
-func (c *Client) nextPage(raw string) (string, error) {
-	invalid := fail(KindOther, 0, "Azure lieferte einen ungültigen Link zur nächsten Deployment-Seite.")
-	base, err := url.Parse(c.armURL)
-	if err != nil || len(raw) > 16384 {
-		return "", invalid
-	}
-	next, err := url.Parse(raw)
-	if err != nil || next.User != nil || next.Fragment != "" || next.Opaque != "" {
-		return "", invalid
-	}
-	next = base.ResolveReference(next)
-	if next.Scheme != base.Scheme || !strings.EqualFold(next.Host, base.Host) || !strings.EqualFold(next.Path, c.identity.ResourceID+"/deployments") {
-		return "", invalid
-	}
-	query := next.Query()
-	query.Set("api-version", apiVersion)
-	next.RawQuery = query.Encode()
-	return next.String(), nil
 }
 
 func ValidateResourceID(raw string) error {

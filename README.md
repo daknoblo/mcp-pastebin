@@ -60,7 +60,8 @@ designed for Docker behind an **HTTPS reverse proxy and Cloudflare Access**.
 - **AI title suggestions** (optional): paste text or read a text file and
   transfer proposes a short German title. Either pin an Azure AI Foundry
   resource with a service principal through `AZURE_*` variables (like ai-ui; the
-  settings page lists the discovered deployments) or configure an
+  settings page lists the deployments of all OpenAI/AIServices accounts in the
+  resource group of `AZURE_RESOURCE_ID`) or configure an
   OpenAI-compatible, Azure OpenAI or Foundry endpoint with an API key on the
   settings page (stored encrypted, never shown again, with a connection test);
   see [KI-Titel](#ki-titel). Only the server calls
@@ -151,9 +152,20 @@ Es gibt zwei Modi:
 **Foundry-Modus (Service Principal, wie ai-ui).** Gesetzt wird `AZURE_RESOURCE_ID` plus
 `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` und `AZURE_CLIENT_SECRET` (optional `AZURE_ENDPOINT`, `…/openai/v1`,
 als Festlegung statt Ermittlung). transfer holt per Client-Credentials ein Token (kein Azure-CLI, kein SDK),
-liest Endpunkt und Deployments aus den ARM-Metadaten der Ressource und ruft den Chat mit dem Token auf.
-Die Einstellungsseite zeigt Ressource und Endpunkt nur lesend; das Deployment wählst du dort aus
-(„Deployments aktualisieren“ lädt die Liste neu) und es wird gespeichert. Umgebungswerte haben Vorrang
+liest Endpunkte und Deployments aus den ARM-Metadaten und ruft den Chat mit dem Token auf.
+`AZURE_RESOURCE_ID` ist der **Anker**; zusätzlich findet transfer wie ai-ui über die ARM-Liste „Accounts – List By
+Resource Group“ alle **OpenAI-/AIServices-Konten derselben Ressourcengruppe** (andere Arten wie Document
+Intelligence werden ignoriert). So funktionieren Deployments in anderen Ressourcen oder Regionen ohne
+Umkonfiguration; es gibt keine neue Variable. Jedes Konto hat seinen eigenen Endpunkt, gelesen wird mit höchstens
+vier parallelen Anfragen, Zeitlimits und Wiederholungen bei vorübergehenden Fehlern (Timeout, 408, 429, 5xx).
+Ein Deployment ist über **Konto + Deployment-Name** eindeutig (derselbe Name kann in zwei Konten vorkommen);
+die Auswahl speichert beides, die Liste zeigt z. B. „gpt-6.3-astra · ddf6-foundry-pl“. **Der Chat-Aufruf geht an
+den Endpunkt des Kontos, in dem das gewählte Deployment liegt**, nicht an den des Ankers; das Token wird nur für
+von ARM gemeldete Endpunkte dieser Konten ausgestellt. `AZURE_ENDPOINT` bleibt eine Festlegung nur für das
+Anker-Konto. Eine Auswahl aus früheren Versionen ohne Konto wird dem Anker-Konto bzw. dem Konto mit dem
+eindeutigen Namen zugeordnet und dabei gespeichert.
+Die Einstellungsseite zeigt Ressource und den Endpunkt des gewählten Deployments nur lesend; das Deployment wählst
+du dort aus („Deployments aktualisieren“ lädt die Liste neu) und es wird gespeichert. Umgebungswerte haben Vorrang
 und sind gesperrt; die manuellen Felder entfallen, bleiben aber unangetastet gespeichert. Das Secret steht
 nur in der Umgebung, wird weder gespeichert noch angezeigt noch protokolliert. Ist die Konfiguration
 unvollständig, zeigt die Einstellungsseite, welche Variable fehlt; Titel kommen dann lokal.
@@ -171,17 +183,22 @@ in `UsesResponses`), sonst erscheint es mit dem Grund „unbekanntes Modell“ a
 **Manueller Modus** (ohne `AZURE_RESOURCE_ID`): Provider, Endpunkt, Modell/Deployment und API-Key in den
 Einstellungen, wie bisher (Key verschlüsselt gespeichert, nie wieder angezeigt).
 
-Benötigte Azure-Rollen für den Service Principal, jeweils auf der Ressource (Ressourcen-Scope):
+Benötigte Azure-Rollen für den Service Principal:
 
-- **Cognitive Services OpenAI User** für den Titel-Aufruf und „Verbindung testen“.
-- **Reader** (ARM-Lesezugriff auf Konto und Deployments) für „Deployments aktualisieren“ und die
-  Endpunkt-Ermittlung. Ohne ARM-Lesezugriff kennt transfer weder die Deployments noch den Endpunkt (auch
-  `AZURE_ENDPOINT` wird dagegen geprüft), und es gibt keine KI-Titel; Rollenzuweisungen brauchen einige Minuten.
+- **Reader auf der Ressourcengruppe** (ARM-Lesezugriff): listet die Konten der Gruppe auf und liest Endpunkte und
+  Deployments für „Deployments aktualisieren“. Fehlt Reader auf der Gruppe, nutzt transfer nur das Konto aus
+  `AZURE_RESOURCE_ID` (dafür reicht Reader auf dem Konto) und zeigt auf der Einstellungsseite einen Hinweis;
+  zuletzt gelesene Daten bleiben erhalten. Ohne ARM-Lesezugriff kennt transfer weder Deployments noch Endpunkte
+  (auch `AZURE_ENDPOINT` wird dagegen geprüft), und es gibt keine KI-Titel.
+- **Cognitive Services OpenAI User auf jedem genutzten Konto** (oder auf der Gruppe) für den Titel-Aufruf und
+  „Verbindung testen“.
+- Fällt ein einzelnes Konto aus (Rolle fehlt, Fehler, Zeitlimit), bleiben die übrigen und die letzten bekannten
+  Daten dieses Kontos nutzbar; ein Hinweis nennt das Konto. Rollenzuweisungen brauchen einige Minuten.
 
 Derselbe Service Principal wie für ai-ui kann verwendet werden; die Rollen müssen dann zusätzlich auf der
-Ressource zugewiesen sein, die transfer nutzt (nur Lesen und Chat, transfer vergibt nie Rollen und ändert
-nichts in Azure). Anlegen wie in ai-ui: `az ad sp create-for-rbac --role 'Cognitive Services OpenAI User' --scopes <Ressourcen-ID>`,
-danach zusätzlich `az role assignment create --role Reader --assignee <appId> --scope <Ressourcen-ID>`.
+Ressourcengruppe bzw. den Konten zugewiesen sein, die transfer nutzt (nur Lesen und Chat, transfer vergibt nie Rollen
+und ändert nichts in Azure). Anlegen wie in ai-ui: `az ad sp create-for-rbac --role 'Cognitive Services OpenAI User' --scopes <Gruppen-ID>`,
+danach zusätzlich `az role assignment create --role Reader --assignee <appId> --scope <Gruppen-ID>`.
 Das Secret läuft ab (bei ai-ui standardmäßig nach einem Jahr); vor Ablauf ein neues Secret in `.env` eintragen.
 
 Zum Titel-Aufruf werden höchstens die ersten ca. 4.000 Zeichen des Inhalts an Azure gesendet; ohne Einrichtung,
