@@ -862,18 +862,147 @@ test("copy as image: rendered Markdown, rich text and plain text; files-only ent
   await expect(page.locator("#copy-image")).toBeHidden();
 });
 
-test("copy as image: very long content is cut at the browser limit with a clear notice", async ({ page, context, request }) => {
+// Records the HTML each image part is rendered from (html-to-image serialises it into an SVG).
+async function recordImageSources(page) {
+  await page.addInitScript(() => {
+    const serialize = XMLSerializer.prototype.serializeToString;
+    window.__imageSources = [];
+    XMLSerializer.prototype.serializeToString = function (node) {
+      const text = serialize.call(this, node);
+      if (text.includes("foreignObject")) window.__imageSources.push(text);
+      return text;
+    };
+  });
+}
+const lineNumbers = html => [...html.matchAll(/class="ln"[^>]*>\s*(\d+)\s*</g)].map(match => Number(match[1]));
+
+test("copy as image: short content is one image and shows no part buttons", async ({ page, context, request }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-  const source = Array.from({ length: 1500 }, (_, i) => `x${i} := ${i}`).join("\n");
+  const entry = await api(request, "POST", "/api/entries", { type: "code", title: "Kurz", content: "a := 1\nb := 2", language: "Go" });
+  await page.goto(`/entry/${entry.id}`);
+  await page.getByRole("button", { name: "Als Bild kopieren" }).click();
+  await expect(page.locator("#notice")).toHaveText("Bild kopiert.");
+  await expect(page.locator("#image-parts")).toBeHidden();
+  await expect(page.getByRole("button", { name: /Bild \d+ von \d+ kopieren/ })).toHaveCount(0);
+});
+
+test("copy as image: long code is split at line boundaries into parts of at most 9,600 px", async ({ page, context, request }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await recordImageSources(page);
+  const source = Array.from({ length: 400 }, (_, i) => `func f${i}() string { return "Zeile ${i + 1}" } // Kommentar`).join("\n");
+  const entry = await api(request, "POST", "/api/entries", { type: "code", title: "Langer Code", content: source, language: "Go" });
+  await page.goto(`/entry/${entry.id}`);
+  await expect(page.locator(".chroma .ln").first()).toBeVisible();
+  const box = await page.locator("#rendered").evaluate(node => ({ width: node.scrollWidth, height: node.scrollHeight }));
+  expect(box.height * 2).toBeGreaterThan(9600);
+  await page.getByRole("button", { name: "Als Bild kopieren" }).click();
+  await expect(page.locator("#notice")).toContainText("Bild 1 von");
+  const buttons = page.getByRole("button", { name: /Bild \d+ von \d+ kopieren/ });
+  const count = await buttons.count();
+  expect(count).toBeGreaterThanOrEqual(2);
+  await expect(page.getByRole("button", { name: `Bild 2 von ${count} kopieren` })).toHaveText("2");
+  await expect(buttons.first()).toHaveClass(/copied/);
+  await expect(buttons.nth(1)).not.toHaveClass(/copied/);
+  const first = await clipboardImage(page);
+  expect(first.height).toBeLessThanOrEqual(9600);
+  expect(Math.abs(first.width - box.width * 2)).toBeLessThanOrEqual(2);
+  saveImage(first, "code-teil-1.png");
+
+  await page.getByRole("button", { name: `Bild 2 von ${count} kopieren` }).click();
+  await expect(page.locator("#notice")).toHaveText(`Bild 2 von ${count} kopiert.`);
+  await expect(buttons.nth(1)).toHaveClass(/copied/);
+  const second = await clipboardImage(page);
+  expect(second.height).toBeLessThanOrEqual(9600);
+  expect(second.base64).not.toBe(first.base64);
+  saveImage(second, "code-teil-2.png");
+
+  let total = 0;
+  for (let index = 1; index <= count; index++) {
+    await page.getByRole("button", { name: `Bild ${index} von ${count} kopieren` }).click();
+    await expect(page.locator("#notice")).toHaveText(`Bild ${index} von ${count} kopiert.`);
+    const image = await clipboardImage(page);
+    expect(image.height).toBeLessThanOrEqual(9600);
+    total += image.height;
+  }
+  // Every part repeats the 24 px padding above and below the content.
+  expect(total).toBeGreaterThanOrEqual(box.height * 2 - 4);
+  expect(total).toBeLessThanOrEqual(box.height * 2 + count * 100);
+
+  const sources = await page.evaluate(() => window.__imageSources);
+  const numbers = sources.map(lineNumbers).filter(list => list.length).sort((a, b) => a[0] - b[0]);
+  expect(numbers).toHaveLength(count);
+  expect(numbers[0][0]).toBe(1);
+  for (let i = 1; i < numbers.length; i++) expect(numbers[i][0]).toBe(numbers[i - 1].at(-1) + 1);
+  expect(numbers.at(-1).at(-1)).toBe(400);
+  for (const list of numbers) expect(list).toEqual(Array.from({ length: list.length }, (_, i) => list[0] + i));
+
+  await page.getByRole("button", { name: "Als Bild kopieren" }).click();
+  await expect(page.locator("#notice")).toContainText("Bild 1 von");
+  await expect(buttons.nth(1)).not.toHaveClass(/copied/);
+  await page.reload();
+  await expect(page.locator("#image-parts")).toBeHidden();
+});
+
+test("copy as image: Markdown with many paragraphs breaks between blocks, never through a line", async ({ page, context, request }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await recordImageSources(page);
+  const content = Array.from({ length: 220 }, (_, i) => `Absatz ${i + 1}: ${"Lorem ipsum dolor sit amet, ".repeat(6)}`).join("\n\n");
+  const entry = await api(request, "POST", "/api/entries", { type: "markdown", title: "Viele Absätze", content });
+  await page.goto(`/entry/${entry.id}`);
+  await expect(page.locator("#rendered p")).toHaveCount(220);
+  await page.getByRole("button", { name: "Als Bild kopieren" }).click();
+  await expect(page.locator("#notice")).toContainText("Bild 1 von");
+  const count = await page.getByRole("button", { name: /Bild \d+ von \d+ kopieren/ }).count();
+  expect(count).toBeGreaterThanOrEqual(2);
+  for (let index = 1; index <= count; index++) {
+    await page.getByRole("button", { name: `Bild ${index} von ${count} kopieren` }).click();
+    await expect(page.locator("#notice")).toHaveText(`Bild ${index} von ${count} kopiert.`);
+    const image = await clipboardImage(page);
+    expect(image.height).toBeLessThanOrEqual(9600);
+    if (index === 2) saveImage(image, "markdown-teil-2.png");
+  }
+  const sources = await page.evaluate(() => window.__imageSources);
+  const paragraphs = sources.map(html => [...html.matchAll(/<p[^>]*>Absatz (\d+):/g)].map(match => Number(match[1]))).sort((a, b) => a[0] - b[0]);
+  expect(paragraphs).toHaveLength(count);
+  expect(paragraphs.flat()).toEqual(Array.from({ length: 220 }, (_, i) => i + 1));
+});
+
+test("copy as image: plain text lines and one oversized paragraph are cut within the content", async ({ page, context, request }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await recordImageSources(page);
+  const lines = Array.from({ length: 700 }, (_, i) => (i % 7 === 3 ? "" : `Zeile ${i + 1} im Klartext`)).join("\n");
+  const plain = await api(request, "POST", "/api/entries", { type: "text", title: "Langer Text", content: lines });
+  const paragraph = await api(request, "POST", "/api/entries", { type: "markdown", title: "Ein Absatz", content: "wort ".repeat(12000) });
+  for (const [entry, name] of [[plain, "text"], [paragraph, "absatz"]]) {
+    await page.goto(`/entry/${entry.id}`);
+    await expect(page.locator("#rendered")).not.toBeEmpty();
+    const height = await page.locator("#rendered").evaluate(node => node.scrollHeight);
+    expect(height * 2).toBeGreaterThan(9600);
+    await page.getByRole("button", { name: "Als Bild kopieren" }).click();
+    await expect(page.locator("#notice")).toContainText("Bild 1 von");
+    const count = await page.getByRole("button", { name: /Bild \d+ von \d+ kopieren/ }).count();
+    expect(count).toBeGreaterThanOrEqual(2);
+    for (let index = 1; index <= count; index++) {
+      await page.getByRole("button", { name: `Bild ${index} von ${count} kopieren` }).click();
+      await expect(page.locator("#notice")).toHaveText(`Bild ${index} von ${count} kopiert.`);
+      const image = await clipboardImage(page);
+      expect(image.height).toBeLessThanOrEqual(9600);
+      expect(image.colours).toBeGreaterThan(1);
+      if (index === 2) saveImage(image, `${name}-teil-2.png`);
+    }
+    await page.evaluate(() => { window.__imageSources = []; });
+  }
+});
+
+test("copy as image: more than 20 parts are cut off with a notice", async ({ page, context, request }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const source = Array.from({ length: 5000 }, (_, i) => `x${i} := ${i}`).join("\n");
   const entry = await api(request, "POST", "/api/entries", { type: "code", title: "Sehr lang", content: source, language: "Go" });
   await page.goto(`/entry/${entry.id}`);
   await page.getByRole("button", { name: "Als Bild kopieren" }).click();
-  await expect(page.locator("#notice")).toContainText("Bild kopiert", { timeout: 45000 });
-  await expect(page.locator("#notice")).toContainText("zu lang");
+  await expect(page.locator("#notice")).toContainText("Bild 1 von 20 kopiert", { timeout: 60000 });
   await expect(page.locator("#notice")).toContainText("Quelltext kopieren");
-  const image = await clipboardImage(page);
-  expect(image.height).toBeLessThanOrEqual(16384);
-  expect(image.height).toBeGreaterThan(16000);
+  await expect(page.locator("#image-part-buttons button")).toHaveCount(20);
 });
 
 test("copy as image: without image clipboard support the PNG is downloaded under the entry title", async ({ page, request }) => {
@@ -889,5 +1018,29 @@ test("copy as image: without image clipboard support the PNG is downloaded under
   expect(bytes.readUInt32BE(16)).toBeGreaterThan(200);
   await expect(page.locator("#notice")).toContainText("heruntergeladen");
   await expect(page.locator("#notice")).toContainText("Mein Titel Bild.png");
+  await expect(page.locator("#notice")).not.toHaveClass(/error/);
+});
+
+test("copy as image: without image clipboard support every part number downloads that part", async ({ page, request }) => {
+  await page.addInitScript(() => { delete window.ClipboardItem; });
+  const source = Array.from({ length: 400 }, (_, i) => `func f${i}() string { return "Zeile ${i + 1}" } // Kommentar`).join("\n");
+  const entry = await api(request, "POST", "/api/entries", { type: "code", title: "Lang: Code", content: source, language: "Go" });
+  await page.goto(`/entry/${entry.id}`);
+  const first = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Als Bild kopieren" }).click();
+  const count = await (async () => {
+    await expect(page.locator("#image-part-buttons button").first()).toBeVisible();
+    return page.locator("#image-part-buttons button").count();
+  })();
+  expect((await first).suggestedFilename()).toBe(`Lang Code-1von${count}.png`);
+  await expect(page.locator("#notice")).toContainText("heruntergeladen");
+  const second = page.waitForEvent("download");
+  await page.getByRole("button", { name: `Bild 2 von ${count} kopieren` }).click();
+  const file = await second;
+  expect(file.suggestedFilename()).toBe(`Lang Code-2von${count}.png`);
+  const bytes = readFileSync(await file.path());
+  expect(bytes.subarray(0, 8)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  expect(bytes.readUInt32BE(20)).toBeLessThanOrEqual(9600);
+  await expect(page.locator("#notice")).toContainText(`Lang Code-2von${count}.png`);
   await expect(page.locator("#notice")).not.toHaveClass(/error/);
 });

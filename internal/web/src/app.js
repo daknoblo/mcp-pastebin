@@ -1,8 +1,8 @@
 import DOMPurify from "dompurify";
-import { toBlob } from "html-to-image";
 import { availableLanguages, createEditor, languageForFile } from "./editor.js";
 import { detect } from "./detect.js";
-import { MAX_SIDE as MAX_IMAGE_SIDE, imageFileName, planImage } from "./image-model.js";
+import { MAX_PART_PX, MAX_PARTS, imageFileName } from "./image-model.js";
+import { createImageSession } from "./image-render.js";
 import { MIN_TYPED_LENGTH, significantlyChanged, snippet } from "./title-model.js";
 
 const $ = id => document.getElementById(id);
@@ -64,6 +64,7 @@ async function api(path, options = {}) {
   return response.status === 204 ? null : response.json();
 }
 function show(view) {
+  resetImage();
   for (const name of ["list", "new", "detail", "settings"]) $(`${name}-view`).hidden = name !== view;
   if (view === "settings") $("nav-settings").setAttribute("aria-current", "page");
   else $("nav-settings").removeAttribute("aria-current");
@@ -652,57 +653,112 @@ async function copyFormatted() {
   notice("Formatierter Inhalt und Klartext wurden kopiert.");
 }
 
-// Renders the displayed content (all of it, not just the scrolled-into-view part) to a PNG.
-async function renderImage() {
-  const node = $("rendered");
-  await document.fonts?.ready;
-  const plan = planImage(node.scrollWidth, node.scrollHeight, window.devicePixelRatio);
-  const blob = await toBlob(node, {
-    pixelRatio: plan.scale,
-    width: plan.width,
-    height: plan.height,
-    backgroundColor: getComputedStyle($("detail-content")).backgroundColor,
-    skipFonts: true,
-    style: { overflow: plan.truncated ? "hidden" : "visible", maxWidth: "none" },
-  });
-  if (!blob) throw new Error("Das Bild konnte in diesem Browser nicht erzeugt werden. Der Inhalt ist für ein Bild möglicherweise zu groß.");
-  return { blob, plan };
+// "Als Bild kopieren": the content is rendered once into PNG parts of at most MAX_PART_PX px (Teams
+// cuts taller images). Several parts get numbered buttons; the parts stay cached until the next copy,
+// another entry or a reload.
+let imageState = null;
+function resetImage() {
+  imageState?.session.cancel();
+  imageState = null;
+  $("image-parts").hidden = true;
+  $("image-part-buttons").replaceChildren();
 }
-function downloadImage(blob, title) {
+function downloadImage(blob, title, index, count) {
   const link = element("a");
   link.href = URL.createObjectURL(blob);
-  link.download = imageFileName(title);
+  link.download = imageFileName(title, index, count);
   document.body.append(link);
   link.click();
   link.remove();
   setTimeout(() => URL.revokeObjectURL(link.href), 10000);
   return link.download;
 }
+// Starts the clipboard write synchronously (Safari needs it inside the click handler) with the PNG
+// still being rendered; resolves to the error if the browser refuses images.
+async function writeImage(blob) {
+  if (!navigator.clipboard?.write || !window.ClipboardItem) return new Error("unsupported");
+  try {
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+    return null;
+  } catch (error) {
+    return error;
+  }
+}
+function showImageParts(state) {
+  $("image-parts-label").textContent = `In ${state.count} Bilder aufgeteilt (je höchstens ${MAX_PART_PX.toLocaleString("de-DE")} px hoch). Nummer anklicken, um den Teil zu kopieren:`;
+  $("image-part-buttons").replaceChildren(...Array.from({ length: state.count }, (_, index) => {
+    const button = element("button", "part-pill", String(index + 1));
+    button.type = "button";
+    button.dataset.index = String(index);
+    button.setAttribute("aria-label", `Bild ${index + 1} von ${state.count} kopieren`);
+    return button;
+  }));
+  $("image-parts").hidden = false;
+}
+function markImagePart(index) {
+  const button = $("image-part-buttons").children[index];
+  button?.classList.add("copied");
+  button?.setAttribute("title", "Bereits kopiert");
+}
+async function warmImageParts(state) {
+  for (let index = 1; index < state.count && !state.session.cancelled; index++) {
+    try {
+      await state.session.blob(index);
+    } catch {
+      return;
+    }
+  }
+}
 async function copyImage() {
   const button = $("copy-image");
   const entry = currentEntry;
+  resetImage();
+  const session = createImageSession($("rendered"), getComputedStyle($("detail-content")).backgroundColor);
   button.disabled = true;
   try {
     notice("Bild wird erstellt …");
-    const rendering = renderImage();
-    rendering.catch(() => {});
-    // Safari only accepts the clipboard write inside the click handler when it gets the promise.
-    let copyError = null;
-    if (navigator.clipboard?.write && window.ClipboardItem) {
-      try {
-        await navigator.clipboard.write([new ClipboardItem({ "image/png": rendering.then(result => result.blob) })]);
-      } catch (error) {
-        copyError = error;
-      }
-    } else copyError = new Error("unsupported");
-    const { blob, plan } = await rendering;
-    const cut = plan.truncated
-      ? ` Der Inhalt ist für ein Bild zu lang und wurde nach ${plan.height.toLocaleString("de-DE")} von ${plan.fullHeight.toLocaleString("de-DE")} px abgeschnitten (Grenze der Browser: ${MAX_IMAGE_SIDE.toLocaleString("de-DE")} Bildpunkte). Den vollständigen Text liefert „Quelltext kopieren“.`
-      : "";
-    if (!copyError) notice(`Bild kopiert.${cut}`);
-    else notice(`Die Zwischenablage nimmt hier keine Bilder an. Das Bild wurde als „${downloadImage(blob, entry.title)}“ heruntergeladen.${cut}`);
+    const first = session.blob(0);
+    first.catch(() => {});
+    const copyError = await writeImage(first);
+    const blob = await first;
+    const { count, truncated } = await session.plan();
+    if (session.cancelled) return;
+    const cut = truncated ? ` Der Inhalt ist selbst für ${MAX_PARTS} Bilder zu lang und wurde danach abgeschnitten. Den vollständigen Text liefert „Quelltext kopieren“.` : "";
+    const state = imageState = { session, entry, count };
+    if (count > 1) showImageParts(state);
+    if (!copyError) {
+      markImagePart(0);
+      notice(count > 1
+        ? `Bild 1 von ${count} kopiert. Der Inhalt ist für ein einzelnes Bild zu hoch (Teams schneidet Bilder über 10.000 px ab) und wurde in ${count} Bilder aufgeteilt; die Nummern unter dem Knopf kopieren die weiteren Teile.${cut}`
+        : "Bild kopiert.");
+    } else {
+      const name = downloadImage(blob, entry.title, 1, count);
+      markImagePart(0);
+      notice(`Die Zwischenablage nimmt hier keine Bilder an. ${count > 1 ? `Bild 1 von ${count} wurde als „${name}“ heruntergeladen; die weiteren Teile laden die Nummern herunter.` : `Das Bild wurde als „${name}“ heruntergeladen.`}${cut}`);
+    }
+    warmImageParts(state);
   } finally {
     button.disabled = false;
+  }
+}
+async function copyImagePart(event) {
+  const button = event.target.closest("button[data-index]");
+  const state = imageState;
+  if (!button || !state) return;
+  const index = Number(button.dataset.index);
+  const label = `Bild ${index + 1} von ${state.count}`;
+  try {
+    if (!state.session.ready(index)) notice(`${label} wird erstellt …`);
+    const blob = state.session.blob(index);
+    blob.catch(() => {});
+    const copyError = await writeImage(blob);
+    const data = await blob;
+    if (state !== imageState) return;
+    markImagePart(index);
+    if (!copyError) notice(`${label} kopiert.`);
+    else notice(`Die Zwischenablage nimmt hier keine Bilder an. ${label} wurde als „${downloadImage(data, state.entry.title, index + 1, state.count)}“ heruntergeladen.`);
+  } catch (error) {
+    if (state === imageState) throw error;
   }
 }
 
@@ -1064,6 +1120,7 @@ async function start() {
   $("copy-source").addEventListener("click", task(copySource));
   $("copy-formatted").addEventListener("click", task(copyFormatted));
   $("copy-image").addEventListener("click", task(copyImage));
+  $("image-part-buttons").addEventListener("click", task(copyImagePart));
   $("copy-plain").addEventListener("click", task(async () => {
     if (!navigator.clipboard) throw new Error("Die Zwischenablage benötigt HTTPS oder localhost.");
     await navigator.clipboard.writeText($("rendered").innerText);
