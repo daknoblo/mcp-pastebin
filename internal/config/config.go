@@ -3,7 +3,6 @@ package config
 import (
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -14,10 +13,6 @@ const DefaultMaxFileSize int64 = 5 << 30
 const ChunkSize int64 = 50 << 20
 const MaxContentSize = 10 << 20
 
-// DefaultAgentUploadSize is the initial limit for uploads started through MCP;
-// the web settings can change it up to MaxFileSize.
-const DefaultAgentUploadSize int64 = 100 << 20
-
 const (
 	MinMCPTokenBytes = 32
 	// DefaultMCPMaxBytes is 4 MiB: 1M tokens of context are roughly 4 MB of text.
@@ -26,9 +21,6 @@ const (
 	// DefaultMCPMaxBodyBytes matches the request limit of the mcp-gateway.
 	DefaultMCPMaxBodyBytes = 8 << 20
 	maxMCPMaxBodyBytes     = 64 << 20
-	// AgentUploadMaxBody caps requests to the agent upload API on the MCP
-	// listener: one 50 MiB chunk plus headroom. MCP bodies keep their own limit.
-	AgentUploadMaxBody = 64 << 20
 	// MCPBodyOverhead is what a request keeps free for the JSON-RPC envelope
 	// and the other tool arguments.
 	MCPBodyOverhead = 64 << 10
@@ -49,7 +41,7 @@ type Config struct {
 	UploadTimeout   time.Duration
 
 	// MCPEnabled is true when TRANSFER_MCP_TOKEN is set; without it no MCP
-	// listener and no agent upload API exist.
+	// listener exists.
 	MCPEnabled       bool
 	MCPToken         string
 	MCPAddr          string
@@ -58,10 +50,6 @@ type Config struct {
 	MCPReadOnly      bool
 	MCPHosts         []string
 	MCPRatePerMinute int
-	// AgentUploadURL is the base URL of the upload route on the mcp-gateway; the
-	// curl script from prepare_upload appends /init, /status, /chunk and /complete.
-	AgentUploadURL string
-	UploadTokenTTL time.Duration
 
 	// Azure holds the optional Foundry service principal (same variables as ai-ui).
 	// Values are checked where they are used, so a mistake disables AI titles and
@@ -86,7 +74,6 @@ func Load() (Config, error) {
 		MCPMaxBodyBytes:  DefaultMCPMaxBodyBytes,
 		MCPHosts:         []string{"transfer", "localhost", "127.0.0.1", "::1"},
 		MCPRatePerMinute: 120,
-		UploadTokenTTL:   30 * time.Minute,
 	}
 	c.Passphrase = os.Getenv("TRANSFER_PASSPHRASE")
 	if path := os.Getenv("TRANSFER_PASSPHRASE_FILE"); path != "" {
@@ -112,7 +99,6 @@ func Load() (Config, error) {
 	for name, target := range map[string]*time.Duration{
 		"TRANSFER_CLEANUP_INTERVAL": &c.CleanupInterval,
 		"TRANSFER_UPLOAD_TIMEOUT":   &c.UploadTimeout,
-		"TRANSFER_UPLOAD_TOKEN_TTL": &c.UploadTokenTTL,
 	} {
 		if value := os.Getenv(name); value != "" {
 			d, err := time.ParseDuration(value)
@@ -196,15 +182,19 @@ func (c *Config) loadMCP() error {
 			return errors.New("TRANSFER_MCP_HOSTS darf nicht leer sein")
 		}
 	}
-	if value := strings.TrimSpace(os.Getenv("TRANSFER_AGENT_UPLOAD_URL")); value != "" {
-		u, err := url.Parse(value)
-		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.Hostname() == "" ||
-			u.User != nil || u.RawQuery != "" || u.Fragment != "" || strings.Contains(value, "?") || strings.Contains(value, "#") {
-			return errors.New("TRANSFER_AGENT_UPLOAD_URL muss eine absolute http(s)-URL ohne Zugangsdaten, Query und Fragment sein, z. B. https://mcp-gateway-cloud.ddf6.de/upload/transfer")
-		}
-		c.AgentUploadURL = strings.TrimRight(u.String(), "/")
-	}
 	return nil
+}
+
+// ObsoleteEnv lists settings of removed features that are still set. They have
+// no effect; callers only warn about them.
+func ObsoleteEnv() []string {
+	var set []string
+	for _, name := range []string{"TRANSFER_AGENT_UPLOAD_URL", "TRANSFER_UPLOAD_TOKEN_TTL"} {
+		if os.Getenv(name) != "" {
+			set = append(set, name)
+		}
+	}
+	return set
 }
 
 func env(key, fallback string) string {

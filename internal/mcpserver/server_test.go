@@ -15,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/daknoblo/transfer/internal/agent"
 	"github.com/daknoblo/transfer/internal/config"
 	"github.com/daknoblo/transfer/internal/store"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -43,7 +42,6 @@ func (l *lockedBuffer) String() string {
 type env struct {
 	t       *testing.T
 	store   *store.Store
-	agent   *agent.Service
 	cfg     config.Config
 	log     *lockedBuffer
 	now     time.Time
@@ -55,8 +53,7 @@ func baseConfig() config.Config {
 	return config.Config{
 		MaxFileSize: config.DefaultMaxFileSize, MCPEnabled: true, MCPToken: testToken, MCPMaxBytes: config.DefaultMCPMaxBytes,
 		MCPMaxBodyBytes: config.DefaultMCPMaxBodyBytes,
-		MCPHosts:        []string{"transfer", "localhost", "127.0.0.1", "::1"}, MCPRatePerMinute: 1000, UploadTokenTTL: 30 * time.Minute,
-		AgentUploadURL: "https://mcp-gateway.example/upload/transfer",
+		MCPHosts:        []string{"transfer", "localhost", "127.0.0.1", "::1"}, MCPRatePerMinute: 1000,
 	}
 }
 
@@ -78,9 +75,7 @@ func newEnv(t *testing.T, mutate func(*config.Config)) *env {
 	logs := &lockedBuffer{}
 	log := slog.New(slog.NewJSONHandler(logs, nil))
 	e := &env{t: t, store: s, cfg: cfg, log: logs, now: time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)}
-	e.agent = agent.New(s, cfg, log)
-	e.agent.SetClock(func() time.Time { return e.now })
-	e.handler = New(Options{Store: s, Agent: e.agent, Config: cfg, Log: log, Now: func() time.Time { return e.now }})
+	e.handler = New(Options{Store: s, Config: cfg, Log: log, Now: func() time.Time { return e.now }})
 	srv := httptest.NewServer(e.handler)
 	t.Cleanup(srv.Close)
 	e.url = srv.URL + "/mcp"
@@ -296,7 +291,7 @@ func toolNames(t *testing.T, s *mcp.ClientSession) map[string]*mcp.Tool {
 func TestToolsAndAnnotations(t *testing.T) {
 	e := newEnv(t, nil)
 	tools := toolNames(t, e.session())
-	for _, name := range []string{"search", "list", "list_groups", "get", "get_file", "create", "upload_file", "prepare_upload"} {
+	for _, name := range []string{"search", "list", "list_groups", "get", "get_file", "create", "upload_file"} {
 		tool, ok := tools[name]
 		if !ok {
 			t.Errorf("tool %q missing (the gateway adds the transfer_ prefix)", name)
@@ -305,14 +300,14 @@ func TestToolsAndAnnotations(t *testing.T) {
 		if strings.HasPrefix(name, "transfer_") || tool.Description == "" {
 			t.Errorf("tool %q: bad name or no description", name)
 		}
-		if reads := name != "create" && name != "upload_file" && name != "prepare_upload"; tool.Annotations == nil || tool.Annotations.ReadOnlyHint != reads {
+		if reads := name != "create" && name != "upload_file"; tool.Annotations == nil || tool.Annotations.ReadOnlyHint != reads {
 			t.Errorf("tool %q: readOnlyHint wrong: %#v", name, tool.Annotations)
 		}
 	}
-	if len(tools) != 8 {
+	if len(tools) != 7 {
 		t.Errorf("unexpected tools: %d", len(tools))
 	}
-	for _, name := range []string{"delete", "update", "delete_entry", "update_entry"} {
+	for _, name := range []string{"delete", "update", "delete_entry", "update_entry", "prepare_upload"} {
 		if _, ok := tools[name]; ok {
 			t.Errorf("tool %q must not exist: no delete or update over MCP", name)
 		}
@@ -324,6 +319,21 @@ func TestToolsAndAnnotations(t *testing.T) {
 	}
 }
 
+func TestLargerFilesAreLeftToTheOwner(t *testing.T) {
+	e := newEnv(t, nil)
+	s := e.session()
+	tools := toolNames(t, s)
+	for _, name := range []string{"create", "upload_file"} {
+		if d := tools[name].Description; strings.Contains(d, "prepare_upload") || !strings.Contains(d, "nur der Owner selbst über die Weboberfläche") {
+			t.Errorf("%s description: %q", name, d)
+		}
+	}
+	init := s.InitializeResult()
+	if i := init.Instructions; strings.Contains(i, "prepare_upload") || strings.Contains(i, "curl") || !strings.Contains(i, "nur der Owner selbst über die Weboberfläche") {
+		t.Errorf("instructions: %q", i)
+	}
+}
+
 func TestReadOnlyHidesWriteTools(t *testing.T) {
 	e := newEnv(t, func(c *config.Config) { c.MCPReadOnly = true })
 	s := e.session()
@@ -331,10 +341,8 @@ func TestReadOnlyHidesWriteTools(t *testing.T) {
 	if _, ok := tools["create"]; ok {
 		t.Error("create is registered in read-only mode")
 	}
-	for _, name := range []string{"prepare_upload", "upload_file"} {
-		if _, ok := tools[name]; ok {
-			t.Errorf("%s is registered in read-only mode", name)
-		}
+	if _, ok := tools["upload_file"]; ok {
+		t.Error("upload_file is registered in read-only mode")
 	}
 	if len(tools) != 5 {
 		t.Errorf("read-only tools: %d", len(tools))
@@ -670,76 +678,6 @@ func TestParseExpires(t *testing.T) {
 	}
 }
 
-func TestPrepareUpload(t *testing.T) {
-	e := newEnv(t, nil)
-	e.store.CreateGroup("Berichte", e.now)
-	s := e.session()
-	var out PrepareOutput
-	if msg := callTool(t, s, "prepare_upload", map[string]any{"filename": "bericht.pdf", "size": 100 << 20, "group": "berichte", "title": "Q4", "expires": "30d"}, &out); msg != "" {
-		t.Fatal(msg)
-	}
-	if !strings.HasPrefix(out.Token, "tu_") || out.Group != "Berichte" || out.MaxUploadBytes != 100<<20 || out.ChunkBytes != config.ChunkSize ||
-		!out.TokenExpires.Equal(e.now.Add(30*time.Minute)) {
-		t.Fatalf("ticket: %#v", out)
-	}
-	for _, part := range []string{"URL='https://mcp-gateway.example/upload/transfer'", "TICKET='" + out.Token + "'", "X-Upload-Ticket: $TICKET", "CF-Access-Client-Id: $MCP_GATEWAY_CF_CLIENT_ID", "CF-Access-Client-Secret: $MCP_GATEWAY_CF_CLIENT_SECRET", "$URL/init", "$URL/chunk?offset=$O", "$URL/complete", "SIZE=104857600", "CS=52428800"} {
-		if !strings.Contains(out.CurlScript, part) {
-			t.Errorf("curl script lacks %q:\n%s", part, out.CurlScript)
-		}
-	}
-	if !strings.Contains(out.Instructions, "MCP_GATEWAY_CF_CLIENT_ID") || !strings.Contains(out.CurlScript, "FILE='<PFAD-ZUR-DATEI>'") || !strings.Contains(out.Instructions, "<PFAD-ZUR-DATEI>") {
-		t.Fatalf("instructions: %q", out.Instructions)
-	}
-	if strings.Contains(out.CurlScript+out.Instructions, "transfer-cli") {
-		t.Fatal("nothing but curl may be required on the device")
-	}
-	var withPath PrepareOutput
-	callTool(t, s, "prepare_upload", map[string]any{"filename": "a.txt", "size": 3, "path": "/Users/me/it's here.txt"}, &withPath)
-	if !strings.Contains(withPath.CurlScript, `FILE='/Users/me/it'\''s here.txt'`) || strings.Contains(withPath.Instructions, "ersetzen") {
-		t.Fatalf("path not set in the script:\n%s", withPath.CurlScript)
-	}
-	if e.agent.Open() != 2 {
-		t.Fatalf("expected two open tickets, got %d", e.agent.Open())
-	}
-	if n := len(e.store.List("", "date", true, e.now)); n != 0 {
-		t.Fatalf("prepare_upload must not create entries: %d", n)
-	}
-}
-
-func TestPrepareUploadErrors(t *testing.T) {
-	e := newEnv(t, nil)
-	s := e.session()
-	for name, tc := range map[string]struct {
-		args map[string]any
-		want string
-	}{
-		"over the limit":  {map[string]any{"filename": "a", "size": 100<<20 + 1}, "Einstellungen"},
-		"negative size":   {map[string]any{"filename": "a", "size": -1}, "size"},
-		"path in name":    {map[string]any{"filename": "../a", "size": 1}, "filename"},
-		"empty name":      {map[string]any{"filename": "", "size": 1}, "filename"},
-		"unknown group":   {map[string]any{"filename": "a", "size": 1, "group": "Gibt es nicht"}, "Gruppe existiert nicht"},
-		"bad expiry":      {map[string]any{"filename": "a", "size": 1, "expires": "bald"}, "expires"},
-		"fractional size": {map[string]any{"filename": "a", "size": 1.5}, ""},
-	} {
-		msg := call2(s, "prepare_upload", tc.args)
-		if msg == "" || !strings.Contains(msg, tc.want) {
-			t.Errorf("%s: %q", name, msg)
-		}
-	}
-	if e.agent.Open() != 0 {
-		t.Fatal("failed requests left tickets behind")
-	}
-	if err := e.agent.SetMaxUpload(1 << 20); err != nil {
-		t.Fatal(err)
-	}
-	if msg := callTool(t, s, "prepare_upload", map[string]any{"filename": "a", "size": 2 << 20}, nil); !strings.Contains(msg, "1048576") {
-		t.Fatalf("limit from settings not applied: %q", msg)
-	}
-	if msg := callTool(t, s, "prepare_upload", map[string]any{"filename": "a", "size": 1 << 20}, nil); msg != "" {
-		t.Fatalf("size at the new limit: %s", msg)
-	}
-}
-
 // call2 returns an error text for protocol errors as well as tool errors.
 func call2(s *mcp.ClientSession, tool string, args map[string]any) string {
 	res, err := s.CallTool(context.Background(), &mcp.CallToolParams{Name: tool, Arguments: args})
@@ -752,17 +690,6 @@ func call2(s *mcp.ClientSession, tool string, args map[string]any) string {
 	return ""
 }
 
-func TestPrepareUploadNeedsGatewayUploadURL(t *testing.T) {
-	e := newEnv(t, func(c *config.Config) { c.AgentUploadURL = "" })
-	msg := callTool(t, e.session(), "prepare_upload", map[string]any{"filename": "a", "size": 1}, nil)
-	if !strings.Contains(msg, "Upload über das Gateway nicht eingerichtet") || !strings.Contains(msg, "TRANSFER_AGENT_UPLOAD_URL") {
-		t.Fatalf("message: %q", msg)
-	}
-	if e.agent.Open() != 0 {
-		t.Fatal("a ticket was issued without an upload URL")
-	}
-}
-
 func TestAuditLogHasNoContents(t *testing.T) {
 	e := newEnv(t, nil)
 	e.store.CreateGroup("Geheime-Gruppe", e.now)
@@ -771,12 +698,11 @@ func TestAuditLogHasNoContents(t *testing.T) {
 	callTool(t, s, "create", map[string]any{"title": "Geheimer Titel", "content": "geheimer-inhalt", "group": "Geheime-Gruppe"}, &created)
 	callTool(t, s, "search", map[string]any{"query": "geheimer-suchbegriff"}, nil)
 	callTool(t, s, "get", map[string]any{"id": created.ID}, nil)
-	var ticket PrepareOutput
-	callTool(t, s, "prepare_upload", map[string]any{"filename": "geheimer-dateiname.pdf", "size": 10}, &ticket)
+	callTool(t, s, "upload_file", map[string]any{"filename": "geheimer-dateiname.pdf", "content": "x"}, nil)
 	callTool(t, s, "create", map[string]any{"content": "x", "group": "Gruppe-die-es-nicht-gibt"}, nil)
 
 	logs := e.log.String()
-	for _, secret := range []string{"Geheimer Titel", "geheimer-inhalt", "geheimer-suchbegriff", "geheimer-dateiname", "Geheime-Gruppe", ticket.Token, testToken, "Gruppe-die-es-nicht-gibt"} {
+	for _, secret := range []string{"Geheimer Titel", "geheimer-inhalt", "geheimer-suchbegriff", "geheimer-dateiname", "Geheime-Gruppe", testToken, "Gruppe-die-es-nicht-gibt"} {
 		if strings.Contains(logs, secret) {
 			t.Errorf("audit log contains %q", secret)
 		}
@@ -871,7 +797,7 @@ func TestUploadFileLimitsAndValidation(t *testing.T) {
 		args map[string]any
 		want string
 	}{
-		"text too large":   {map[string]any{"filename": "a", "content": exact + "x"}, strconv.Itoa(inline)},
+		"text too large":   {map[string]any{"filename": "a", "content": exact + "x"}, "Weboberfläche"},
 		"base64 too large": {map[string]any{"filename": "a", "encoding": "base64", "content": base64.StdEncoding.EncodeToString([]byte(exact + "xyz"))}, "größer"},
 		"bad base64":       {map[string]any{"filename": "a", "encoding": "base64", "content": "***"}, "base64"},
 		"bad encoding":     {map[string]any{"filename": "a", "encoding": "hex", "content": "00"}, "encoding"},
@@ -883,18 +809,8 @@ func TestUploadFileLimitsAndValidation(t *testing.T) {
 			t.Errorf("%s: %q", name, msg)
 		}
 	}
-	// The limit from the web settings applies here too.
-	if err := e.agent.SetMaxUpload(10); err != nil {
-		t.Fatal(err)
-	}
-	if msg := callTool(t, s, "upload_file", map[string]any{"filename": "a", "content": "01234567890"}, nil); !strings.Contains(msg, "Einstellungen") {
-		t.Fatalf("settings limit: %q", msg)
-	}
-	if msg := callTool(t, s, "upload_file", map[string]any{"filename": "a", "content": "0123456789"}, nil); msg != "" {
-		t.Fatalf("size at the settings limit: %s", msg)
-	}
-	if after := len(e.store.List("", "date", true, e.now)); after != before+1 {
-		t.Fatalf("rejected uploads left %d entries behind", after-before-1)
+	if after := len(e.store.List("", "date", true, e.now)); after != before {
+		t.Fatalf("rejected uploads left %d entries behind", after-before)
 	}
 }
 

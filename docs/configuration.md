@@ -14,15 +14,13 @@ mode. The Compose example sets only the required passphrase from `.env`.
 | `TRANSFER_MAX_FILE_SIZE` | `5368709120` | app default | Maximum bytes **per file** (5 GiB). Positive integer, maximum 1 TiB. |
 | `TRANSFER_UPLOAD_TIMEOUT` | `15m` | app default | Maximum read duration of one upload request; minimum `1s`. Align proxy timeouts. |
 | `TRANSFER_CLEANUP_INTERVAL` | `1m` | app default | Interval for deletion of expired entries; minimum `1s`. Expired entries become inaccessible immediately and are also removed at startup. |
-| `TRANSFER_MCP_TOKEN` | unset (MCP off) | unset | Bearer token of the MCP endpoint, at least 32 visible ASCII characters (`openssl rand -hex 32`); shorter fails startup. **Without it there is no MCP listener and no agent upload API.** Also `TRANSFER_MCP_TOKEN_FILE`; not both. See [MCP](mcp.md). |
+| `TRANSFER_MCP_TOKEN` | unset (MCP off) | unset | Bearer token of the MCP endpoint, at least 32 visible ASCII characters (`openssl rand -hex 32`); shorter fails startup. **Without it there is no MCP listener.** Also `TRANSFER_MCP_TOKEN_FILE`; not both. See [MCP](mcp.md). |
 | `TRANSFER_MCP_ADDR` | `:8102` | app default | Address of the second, unpublished MCP listener (path `/mcp`). Never publish this port. |
 | `TRANSFER_MCP_MAX_BYTES` | `4194304` (4 MiB) | app default | Maximum text bytes read or created through MCP and read by `get_file` (1 to 16777216). 1M tokens of context are roughly 4 MB of text; created entries are additionally capped at 10 MiB. |
 | `TRANSFER_MCP_MAX_BODY_BYTES` | `8388608` (8 MiB) | app default | Request body limit of the MCP listener, matching the mcp-gateway (1 to 67108864). Must be at least `TRANSFER_MCP_MAX_BYTES` plus 64 KiB, otherwise startup fails. `upload_file` accepts raw files up to `(limit − 64 KiB) / 4 × 3` bytes (6242304 at 8 MiB). |
-| `TRANSFER_MCP_READONLY` | `0` | app default | `1` removes the write tools `create`, `upload_file` and `prepare_upload`. |
+| `TRANSFER_MCP_READONLY` | `0` | app default | `1` removes the write tools `create` and `upload_file`. |
 | `TRANSFER_MCP_RATE_LIMIT` | `120` | app default | MCP requests per minute across all clients. |
 | `TRANSFER_MCP_HOSTS` | `transfer,localhost,127.0.0.1,::1` | app default | Allowed `Host` (and `Origin`) names without port, comma-separated. |
-| `TRANSFER_AGENT_UPLOAD_URL` | unset | unset | Base URL of the mcp-gateway upload route for this backend (e.g. `https://mcp-gateway-cloud.ddf6.de/upload/transfer`), used to build the curl script of `prepare_upload`; absolute `http(s)` URL without credentials, query or fragment. Without it `prepare_upload` reports that gateway upload is not set up. |
-| `TRANSFER_UPLOAD_TOKEN_TTL` | `30m` | app default | Lifetime of an agent upload ticket; each accepted chunk extends it by this time. Minimum `1s`. |
 | `AZURE_RESOURCE_ID` | unset | unset | Optional. Resource ID of an Azure AI Foundry / Azure OpenAI account (`/subscriptions/…/providers/Microsoft.CognitiveServices/accounts/NAME`). **Enables Foundry mode** for AI titles (same variables as ai-ui); then the manual endpoint/API-key fields are unused. |
 | `AZURE_TENANT_ID` | unset | unset | Tenant of the service principal; required in Foundry mode. |
 | `AZURE_CLIENT_ID` | unset | unset | Application (client) ID of the service principal; required in Foundry mode. |
@@ -35,9 +33,9 @@ The `AZURE_*` variables are not validated at startup: a mistake disables AI titl
 fallback) and is reported on the settings page, it never prevents the app from starting. Roles
 and setup: README, section “KI-Titel”. The chosen deployment is stored in the encrypted settings.
 
-The size limit for agent uploads (default 100 MiB, at most `TRANSFER_MAX_FILE_SIZE`) is
-not an environment variable: it lives in the encrypted settings and is changed on the
-settings page. It applies only to uploads started through MCP.
+`TRANSFER_AGENT_UPLOAD_URL` and `TRANSFER_UPLOAD_TOKEN_TTL` belonged to the removed agent script upload. If they are
+still set they are ignored and only logged as a warning; startup is never refused. The former agent upload limit setting
+is deleted from the encrypted settings when the data directory is opened.
 
 Fixed protocol limits: 50 MiB per upload chunk, 10 MiB UTF-8 text per entry,
 1024 bytes per title/filename (the title form conservatively allows 256

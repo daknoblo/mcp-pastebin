@@ -5,12 +5,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
 func cleanEnv(t *testing.T) {
 	t.Helper()
-	for _, k := range []string{"ADDR", "DATA_DIR", "PASSPHRASE", "PASSPHRASE_FILE", "MAX_FILE_SIZE", "CLEANUP_INTERVAL", "UPLOAD_TIMEOUT", "UPLOAD_TOKEN_TTL", "MCP_TOKEN", "MCP_TOKEN_FILE", "MCP_ADDR", "MCP_MAX_BYTES", "MCP_MAX_BODY_BYTES", "MCP_READONLY", "MCP_RATE_LIMIT", "MCP_HOSTS", "AGENT_UPLOAD_URL"} {
+	for _, k := range []string{"ADDR", "DATA_DIR", "PASSPHRASE", "PASSPHRASE_FILE", "MAX_FILE_SIZE", "CLEANUP_INTERVAL", "UPLOAD_TIMEOUT", "MCP_TOKEN", "MCP_TOKEN_FILE", "MCP_ADDR", "MCP_MAX_BYTES", "MCP_MAX_BODY_BYTES", "MCP_READONLY", "MCP_RATE_LIMIT", "MCP_HOSTS"} {
 		t.Setenv("TRANSFER_"+k, "")
 	}
 }
@@ -51,7 +50,7 @@ func TestMCPIsOffWithoutToken(t *testing.T) {
 	t.Setenv("TRANSFER_PASSPHRASE", "x")
 	c, err := Load()
 	if err != nil || c.MCPEnabled || c.MCPToken != "" || c.MCPAddr != ":8102" || c.MCPMaxBytes != 4<<20 || c.MCPMaxBodyBytes != 8<<20 ||
-		c.MCPReadOnly || c.UploadTokenTTL != 30*time.Minute || c.AgentUploadURL != "" {
+		c.MCPReadOnly {
 		t.Fatalf("unexpected defaults: %#v, %v", c, err)
 	}
 }
@@ -86,21 +85,18 @@ func TestMCPTokenValidation(t *testing.T) {
 	}
 }
 
-func TestMCPSettingsAndAgentUploadURL(t *testing.T) {
+func TestMCPSettings(t *testing.T) {
 	cleanEnv(t)
 	t.Setenv("TRANSFER_PASSPHRASE", "x")
-	t.Setenv("TRANSFER_AGENT_UPLOAD_URL", "https://mcp-gateway-cloud.ddf6.de/upload/transfer/")
 	t.Setenv("TRANSFER_MCP_READONLY", "1")
 	t.Setenv("TRANSFER_MCP_MAX_BYTES", "1000")
 	t.Setenv("TRANSFER_MCP_HOSTS", "Transfer, [::1]")
-	t.Setenv("TRANSFER_UPLOAD_TOKEN_TTL", "5m")
 	c, err := Load()
-	if err != nil || c.AgentUploadURL != "https://mcp-gateway-cloud.ddf6.de/upload/transfer" || !c.MCPReadOnly || c.MCPMaxBytes != 1000 ||
-		strings.Join(c.MCPHosts, ",") != "transfer,::1" || c.UploadTokenTTL != 5*time.Minute {
+	if err != nil || !c.MCPReadOnly || c.MCPMaxBytes != 1000 ||
+		strings.Join(c.MCPHosts, ",") != "transfer,::1" {
 		t.Fatalf("unexpected configuration: %#v, %v", c, err)
 	}
 	for name, values := range map[string][]string{
-		"TRANSFER_AGENT_UPLOAD_URL":   {"mcp-gateway-cloud.ddf6.de/upload/transfer", "ftp://x.de", "https://user:pw@x.de", "https://x.de/?a=1", "https://x.de/#a", "https://"},
 		"TRANSFER_MCP_MAX_BYTES":      {"0", "-1", "abc", "16777217"},
 		"TRANSFER_MCP_MAX_BODY_BYTES": {"0", "-1", "abc", "67108865"},
 		"TRANSFER_MCP_READONLY":       {"vielleicht"},
@@ -113,6 +109,21 @@ func TestMCPSettingsAndAgentUploadURL(t *testing.T) {
 			}
 		}
 		t.Setenv(name, "")
+	}
+}
+
+func TestRemovedAgentUploadSettingsAreIgnored(t *testing.T) {
+	cleanEnv(t)
+	t.Setenv("TRANSFER_PASSPHRASE", "x")
+	t.Setenv("TRANSFER_MCP_TOKEN", strings.Repeat("a", 32))
+	t.Setenv("TRANSFER_AGENT_UPLOAD_URL", "https://mcp-gateway-cloud.ddf6.de/upload/transfer")
+	t.Setenv("TRANSFER_UPLOAD_TOKEN_TTL", "keine-dauer")
+	c, err := Load()
+	if err != nil || !c.MCPEnabled {
+		t.Fatalf("start must not depend on removed settings: %#v, %v", c, err)
+	}
+	if got := strings.Join(ObsoleteEnv(), ","); got != "TRANSFER_AGENT_UPLOAD_URL,TRANSFER_UPLOAD_TOKEN_TTL" {
+		t.Fatalf("obsolete settings: %q", got)
 	}
 }
 

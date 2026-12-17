@@ -21,16 +21,8 @@ func (s *Store) GroupByName(name string) (Group, bool) {
 	return Group{}, false
 }
 
-// GroupExists reports whether id names an existing group.
-func (s *Store) GroupExists(id string) bool {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	_, ok := s.groups[id]
-	return ok
-}
-
 // CreatePending creates a "files" entry with one empty file in a single
-// persisted step. The entry stays Pending until CompleteAgentFile.
+// persisted step. The entry stays Pending until CompletePending.
 func (s *Store) CreatePending(e Entry, f File, now time.Time) (Entry, File, error) {
 	if err := s.validFile(f); err != nil {
 		return Entry{}, File{}, err
@@ -66,8 +58,8 @@ func (s *Store) CreatePending(e Entry, f File, now time.Time) (Entry, File, erro
 	return clone(e), f, nil
 }
 
-// CompleteAgentFile completes the file and clears the entry's Pending mark.
-func (s *Store) CompleteAgentFile(entryID, fileID string, now time.Time) (File, error) {
+// CompletePending completes the file and clears the entry's Pending mark.
+func (s *Store) CompletePending(entryID, fileID string, now time.Time) (File, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	e, i, err := s.findFile(entryID, fileID, now)
@@ -87,14 +79,15 @@ func (s *Store) CompleteAgentFile(entryID, fileID string, now time.Time) (File, 
 	return f, nil
 }
 
-// SweepPending deletes Pending entries whose ID is not in keep and reports
-// how many were removed.
-func (s *Store) SweepPending(keep map[string]bool) (int, error) {
+// SweepPending deletes all Pending entries and reports how many were removed.
+// Call it at start: nothing is uploading then, so they are leftovers of a
+// process that stopped mid-upload.
+func (s *Store) SweepPending() (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	n := 0
 	for _, entry := range s.entries {
-		if !entry.Pending || entry.Deleted || keep[entry.ID] {
+		if !entry.Pending || entry.Deleted {
 			continue
 		}
 		e := clone(entry)

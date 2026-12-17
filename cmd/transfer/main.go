@@ -16,7 +16,6 @@ import (
 	"time"
 	_ "time/tzdata"
 
-	"github.com/daknoblo/transfer/internal/agent"
 	"github.com/daknoblo/transfer/internal/config"
 	"github.com/daknoblo/transfer/internal/mcpserver"
 	"github.com/daknoblo/transfer/internal/store"
@@ -95,14 +94,18 @@ func run(log *slog.Logger) (result error) {
 	if err := s.Expire(time.Now()); err != nil {
 		return err
 	}
-	agents := agent.New(s, cfg, log)
-	// Tickets live in memory only, so uploads left over from a previous run are orphans.
-	if _, err := agents.Sweep(); err != nil {
+	// Nothing is uploading yet, so unfinished upload_file entries are leftovers of a previous run.
+	if n, err := s.SweepPending(); err != nil {
 		return err
+	} else if n > 0 {
+		log.Info("Unvollständige Datei-Uploads gelöscht", "count", n)
+	}
+	for _, name := range config.ObsoleteEnv() {
+		log.Warn("Einstellung wird ignoriert, die Funktion wurde entfernt", "name", name)
 	}
 	webConfig := cfg
 	webConfig.MCPToken = ""
-	handler, err := web.New(s, webConfig, log, web.WithAgent(agents))
+	handler, err := web.New(s, webConfig, log)
 	if err != nil {
 		return err
 	}
@@ -114,27 +117,13 @@ func run(log *slog.Logger) (result error) {
 			log.Error("Abgelaufene Einträge löschen", "error", err)
 		})
 	})
-	background.Go(func() {
-		t := time.NewTicker(cfg.CleanupInterval)
-		defer t.Stop()
-		for {
-			select {
-			case <-t.C:
-				if _, err := agents.Sweep(); err != nil {
-					log.Error("Unvollständige Agenten-Uploads löschen", "error", err)
-				}
-			case <-ctx.Done():
-				return
-			}
-		}
-	})
 	var admission gate
 	servers := []*http.Server{{
 		Addr: cfg.Addr, Handler: admission.wrap(handler), ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout: 90 * time.Second, MaxHeaderBytes: 32 << 10,
 	}}
 	if cfg.MCPEnabled {
-		mcpHandler := mcpserver.New(mcpserver.Options{Store: s, Agent: agents, Config: cfg, Log: log})
+		mcpHandler := mcpserver.New(mcpserver.Options{Store: s, Config: cfg, Log: log})
 		cfg.MCPToken = ""
 		servers = append(servers, &http.Server{
 			Addr: cfg.MCPAddr, Handler: admission.wrap(mcpHandler), ReadHeaderTimeout: 10 * time.Second,
@@ -165,7 +154,7 @@ func run(log *slog.Logger) (result error) {
 	}()
 	log.Info("Transfer gestartet", "version", version.Version, "addr", cfg.Addr)
 	if cfg.MCPEnabled {
-		log.Info("MCP aktiv", "addr", cfg.MCPAddr, "path", "/mcp", "readonly", cfg.MCPReadOnly, "agent_upload_url_set", cfg.AgentUploadURL != "")
+		log.Info("MCP aktiv", "addr", cfg.MCPAddr, "path", "/mcp", "readonly", cfg.MCPReadOnly)
 	}
 	results := make(chan error, len(servers))
 	for _, server := range servers {

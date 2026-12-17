@@ -17,7 +17,7 @@
     <span class="private-badge"><span aria-hidden="true">●</span> Privat &amp; verschlüsselt</span>
     <nav aria-label="Hauptnavigation">
       <a href="/" id="nav-list">Alle Einträge</a>
-      <a href="/einstellungen" id="nav-settings" class="icon-link" title="Einstellungen: KI, Gruppen, Agenten"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h0a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h0a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v0a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span class="icon-link-text">Einstellungen</span></a>
+      <a href="/einstellungen" id="nav-settings" class="icon-link" title="Einstellungen: KI, Gruppen"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h0a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h0a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v0a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span class="icon-link-text">Einstellungen</span></a>
       <button id="nav-new" class="primary" type="button">+ Neuer Eintrag</button>
     </nav>
   </header>
@@ -95,8 +95,8 @@
     </section>
 
     <section id="settings-view" hidden>
-      <div class="page-heading"><div><p class="eyebrow">VERWALTEN</p><h1>Einstellungen</h1><p class="muted">KI-Titelvorschläge, Gruppen und Datei-Uploads durch Agenten.</p></div></div>
-      <nav class="section-nav" aria-label="Abschnitte der Einstellungen"><a href="#ki" data-section="ki">KI</a><a href="#gruppen" data-section="gruppen">Gruppen</a><a href="#agenten" data-section="agenten">Agenten (MCP)</a></nav>
+      <div class="page-heading"><div><p class="eyebrow">VERWALTEN</p><h1>Einstellungen</h1><p class="muted">KI-Titelvorschläge und Gruppen.</p></div></div>
+      <nav class="section-nav" aria-label="Abschnitte der Einstellungen"><a href="#ki" data-section="ki">KI</a><a href="#gruppen" data-section="gruppen">Gruppen</a></nav>
       <form id="ai-form" class="card settings-card">
         <h2 id="ki">KI-Titelvorschläge</h2>
         <p class="muted">Beim Einfügen oder Einlesen von Text schlägt Transfer einen Kurztitel vor. Ohne KI wird der Titel lokal aus der ersten sinnvollen Zeile abgeleitet.</p>
@@ -126,15 +126,6 @@
         <form id="group-form" class="inline-form"><label class="grow">Neue Gruppe<input id="group-name" maxlength="60" placeholder="z. B. Arbeit" autocomplete="off"></label><button class="primary" type="submit">Gruppe anlegen</button></form>
         <div id="group-list" class="group-list"></div>
       </div>
-      <form id="agent-form" class="card settings-card">
-        <h2 id="agenten">Agenten (MCP)</h2>
-        <p class="muted">KI-Agenten können über MCP Einträge lesen und anlegen. Kleine Dateien (bis ca. 6 MiB) laden sie direkt durch MCP hoch, größere mit einem Einmal-Ticket und curl in Chunks, an MCP vorbei. Die maximale Dateigröße für Agenten-Uploads stellst du hier ein; die Weboberfläche behält ihr eigenes Limit.</p>
-        <p id="agent-status" class="field-help" role="status"></p>
-        <div class="settings-grid">
-          <div class="wide"><label for="agent-max">Maximale Dateigröße für Agenten-Uploads (MiB)</label><input id="agent-max" type="number" min="1" step="any" inputmode="decimal" required aria-describedby="agent-max-help"><span id="agent-max-help" class="field-help"></span></div>
-        </div>
-        <div class="form-actions"><button id="agent-save" class="primary" type="submit">Limit speichern</button><button id="agent-reset" class="secondary" type="button">Auf Standard zurücksetzen</button></div>
-      </form>
     </section>
 
     <section id="upload-panel" class="card upload-panel" aria-live="polite" hidden><div><strong id="upload-title">Datei wird hochgeladen …</strong><button id="pause-upload" class="secondary" type="button">Pausieren</button></div><progress id="upload-progress" max="100" value="0">0 %</progress><p id="upload-status" class="muted"></p></section>
