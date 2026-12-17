@@ -1,4 +1,6 @@
 import http from "node:http";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { test, expect } from "@playwright/test";
 
 const diagnostics = new WeakMap();
@@ -790,4 +792,102 @@ test("edit: untouched rich text stays byte-exact, the title is never replaced au
   await expect(page.getByRole("heading", { name: "Neuer Eintrag" })).toBeVisible();
   await expect(page.getByLabel("Titel (optional)")).toHaveValue("");
   await expect(page.getByRole("button", { name: "Abbrechen" })).toBeHidden();
+});
+
+// Reads the PNG from the clipboard; returns its decoded size and how many distinct colours it shows.
+async function clipboardImage(page) {
+  const result = await page.evaluate(async () => {
+    const [item] = await navigator.clipboard.read();
+    if (!item.types.includes("image/png")) return { types: item.types };
+    const blob = await item.getType("image/png");
+    const bitmap = await createImageBitmap(blob);
+    const canvas = document.createElement("canvas");
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(bitmap, 0, 0);
+    const colours = new Set();
+    const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    for (let i = 0; i < data.length; i += 4 * 97) colours.add(`${data[i]},${data[i + 1]},${data[i + 2]}`);
+    const reader = new FileReader();
+    const base64 = await new Promise(resolve => { reader.onload = () => resolve(String(reader.result).split(",")[1]); reader.readAsDataURL(blob); });
+    return { types: item.types, width: bitmap.width, height: bitmap.height, colours: colours.size, corner: [...data.slice(0, 3)], base64 };
+  });
+  expect(result.types).toEqual(["image/png"]);
+  return result;
+}
+function saveImage(image, name) {
+  if (process.env.TRANSFER_IMAGE_DIR) writeFileSync(join(process.env.TRANSFER_IMAGE_DIR, name), Buffer.from(image.base64, "base64"));
+}
+
+test("copy as image: code with line numbers becomes a PNG in the clipboard at the displayed size", async ({ page, context, request }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const source = Array.from({ length: 60 }, (_, i) => `func f${i}() string { return "Zeile ${i + 1}" } // Kommentar`).join("\n");
+  const entry = await api(request, "POST", "/api/entries", { type: "code", title: "Bild Code", content: source, language: "Go" });
+  await page.goto(`/entry/${entry.id}`);
+  await expect(page.locator(".chroma .ln").first()).toBeVisible();
+  await page.getByRole("button", { name: "Als Bild kopieren" }).click();
+  await expect(page.locator("#notice")).toContainText("Bild kopiert");
+  await expect(page.getByRole("button", { name: "Als Bild kopieren" })).toBeEnabled();
+  const box = await page.locator("#rendered").evaluate(node => ({ width: node.scrollWidth, height: node.scrollHeight }));
+  const image = await clipboardImage(page);
+  expect(image.width).toBeGreaterThanOrEqual(box.width * 2 - 2);
+  expect(image.width).toBeLessThanOrEqual(box.width * 2 + 2);
+  expect(Math.abs(image.height - box.height * 2)).toBeLessThanOrEqual(2);
+  expect(image.corner).toEqual([255, 255, 255]);
+  expect(image.colours).toBeGreaterThan(4);
+  saveImage(image, "code.png");
+});
+
+test("copy as image: rendered Markdown, rich text and plain text; files-only entries have no button", async ({ page, context, request }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const markdown = await api(request, "POST", "/api/entries", { type: "markdown", title: "Bild Markdown", content: "# Überschrift\n\nText mit **fett**, `code` und einer Liste:\n\n- eins\n- zwei\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n> Zitat\n\n```go\nfmt.Println(\"hi\")\n```\n" });
+  const rich = await api(request, "POST", "/api/entries", { type: "rich", title: "Bild Rich", content: "<h2>Rich</h2><p>Hallo <b>Welt</b></p>" });
+  const text = await api(request, "POST", "/api/entries", { type: "text", title: "Bild Text", content: "Reiner Text\n\tmit Tab" });
+  for (const [entry, name] of [[markdown, "markdown.png"], [rich, "rich.png"], [text, "text.png"]]) {
+    await page.goto(`/entry/${entry.id}`);
+    await expect(page.locator("#rendered")).not.toBeEmpty();
+    await page.getByRole("button", { name: "Als Bild kopieren" }).click();
+    await expect(page.locator("#notice")).toContainText("Bild kopiert");
+    const box = await page.locator("#rendered").evaluate(node => ({ width: node.scrollWidth, height: node.scrollHeight }));
+    const image = await clipboardImage(page);
+    expect(Math.abs(image.width - box.width * 2)).toBeLessThanOrEqual(2);
+    expect(Math.abs(image.height - box.height * 2)).toBeLessThanOrEqual(2);
+    expect(image.colours).toBeGreaterThan(2);
+    saveImage(image, name);
+  }
+  const files = await api(request, "POST", "/api/entries", { type: "files", title: "Nur Datei" });
+  await page.goto(`/entry/${files.id}`);
+  await expect(page.locator("#detail-title")).toHaveText("Nur Datei");
+  await expect(page.locator("#copy-image")).toBeHidden();
+});
+
+test("copy as image: very long content is cut at the browser limit with a clear notice", async ({ page, context, request }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const source = Array.from({ length: 1500 }, (_, i) => `x${i} := ${i}`).join("\n");
+  const entry = await api(request, "POST", "/api/entries", { type: "code", title: "Sehr lang", content: source, language: "Go" });
+  await page.goto(`/entry/${entry.id}`);
+  await page.getByRole("button", { name: "Als Bild kopieren" }).click();
+  await expect(page.locator("#notice")).toContainText("Bild kopiert", { timeout: 45000 });
+  await expect(page.locator("#notice")).toContainText("zu lang");
+  await expect(page.locator("#notice")).toContainText("Quelltext kopieren");
+  const image = await clipboardImage(page);
+  expect(image.height).toBeLessThanOrEqual(16384);
+  expect(image.height).toBeGreaterThan(16000);
+});
+
+test("copy as image: without image clipboard support the PNG is downloaded under the entry title", async ({ page, request }) => {
+  await page.addInitScript(() => { delete window.ClipboardItem; });
+  const entry = await api(request, "POST", "/api/entries", { type: "markdown", title: "Mein: Titel/Bild", content: "# Hallo\n\nWelt" });
+  await page.goto(`/entry/${entry.id}`);
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Als Bild kopieren" }).click();
+  const file = await download;
+  expect(file.suggestedFilename()).toBe("Mein Titel Bild.png");
+  const bytes = readFileSync(await file.path());
+  expect(bytes.subarray(0, 8)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  expect(bytes.readUInt32BE(16)).toBeGreaterThan(200);
+  await expect(page.locator("#notice")).toContainText("heruntergeladen");
+  await expect(page.locator("#notice")).toContainText("Mein Titel Bild.png");
+  await expect(page.locator("#notice")).not.toHaveClass(/error/);
 });

@@ -26,6 +26,14 @@ designed for Docker behind an **HTTPS reverse proxy and Cloudflare Access**.
 - **Rich text** pasted from Word or websites: headings, emphasis, links, lists
   and tables, sanitized before storage. Copy formatted text or plain text only.
 - **Plain text** without formatting or content changes.
+- **Copy as image** in the detail view (all formats): renders the displayed
+  content (syntax highlighting and line numbers, rendered Markdown, rich text,
+  plain text; the whole content, not just the visible part) as a PNG on the
+  clipboard, at least 2x resolution. It is built in the browser with the bundled
+  `html-to-image`; nothing leaves the page and the CSP is unchanged. Content
+  taller than 16,384 px is cut with a notice. If the browser refuses image
+  clipboard data (older Firefox, no HTTPS), the PNG is downloaded under the
+  entry title instead.
 - **Multiple files per entry**, drag and drop, progress and resumable 50-MiB
   upload chunks. Files up to **5 GiB each** by default, without exceeding
   Cloudflare's 100-MB request limit. Downloads always use attachment disposition
