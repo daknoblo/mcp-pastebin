@@ -30,10 +30,16 @@ designed for Docker behind an **HTTPS reverse proxy and Cloudflare Access**.
   content (syntax highlighting and line numbers, rendered Markdown, rich text,
   plain text; the whole content, not just the visible part) as a PNG on the
   clipboard, at least 2x resolution. It is built in the browser with the bundled
-  `html-to-image`; nothing leaves the page and the CSP is unchanged. Content
-  taller than 16,384 px is cut with a notice. If the browser refuses image
-  clipboard data (older Firefox, no HTTPS), the PNG is downloaded under the
-  entry title instead.
+  `html-to-image`; nothing leaves the page and the CSP is unchanged. Microsoft
+  Teams cuts pasted images taller than 10,000 px, so content is split into
+  parts of at most 9,600 px (`MAX_PART_PX` in `image-model.js`), at line or
+  block boundaries (code lines keep their numbers, Markdown and rich text break
+  between paragraphs and blocks; only a single block taller than a part is cut
+  inside). One part goes straight to the clipboard; for several parts, numbered
+  buttons under the button copy exactly that part (parts are rendered once and
+  cached until the next copy, another entry or a reload). At most 20 parts, the
+  rest is cut with a notice. If the browser refuses image clipboard data (older
+  Firefox, no HTTPS), the number downloads that part as `<title>-2von3.png`.
 - **Multiple files per entry**, drag and drop, progress and resumable 50-MiB
   upload chunks. Files up to **5 GiB each** by default, without exceeding
   Cloudflare's 100-MB request limit. Downloads always use attachment disposition
