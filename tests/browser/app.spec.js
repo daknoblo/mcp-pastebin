@@ -1192,7 +1192,7 @@ test("list rows show the creation date above the size on the right and have no d
     await expect(meta).not.toContainText(created);
     const date = row.locator(".entry-created");
     const size = row.locator(".entry-size");
-    await expect(date).toHaveText(created);
+    await expect(date).toHaveAttribute("title", created);
     await expect(size).toHaveText(/KiB|B$/);
     const [r, d, s] = await Promise.all([row, date, size].map(l => l.boundingBox()));
     expect(s.y).toBeGreaterThan(d.y + d.height - 1);
@@ -1218,4 +1218,38 @@ test("list rows show the creation date above the size on the right and have no d
   await expect(page.locator("#entry-count")).toBeVisible();
   await expect(page.locator("#entries .entry-row", { hasText: "Listenzeile-Layout" })).toHaveCount(0);
   expect((await request.get(`/api/entries/${entry.id}`)).status()).toBe(404);
+});
+
+test("list rows show a bold relative creation date with the exact date as tooltip and update while open", async ({ page, request }) => {
+  const entry = await api(request, "POST", "/api/entries", { type: "text", title: "Relatives-Datum", content: "Inhalt" });
+  const exact = new Date(entry.created).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" });
+  await page.clock.install();
+  await page.goto("/");
+  await page.locator("#search").fill("Relatives-Datum");
+  const row = page.locator("#entries .entry-row", { hasText: "Relatives-Datum" });
+  await expect(row).toHaveCount(1);
+  const created = row.locator("time.entry-created");
+  await expect(created).toHaveText(/^(gerade eben|vor 1 Minute)$/);
+  await expect(created).toHaveAttribute("datetime", entry.created);
+  await expect(created).toHaveAttribute("title", exact);
+  await expect(created).toHaveAttribute("aria-label", `Erstellt am ${exact}`);
+  await expect(created).toHaveCSS("font-weight", "700");
+  await expect(row.locator(".entry-size")).not.toHaveCSS("font-weight", "700");
+  await expect(row.locator(".entry-meta")).not.toContainText(exact);
+
+  // Steps that can cross midnight accept the calendar-day wording.
+  await page.clock.fastForward("05:00");
+  await expect(created).toHaveText("vor 5 Minuten");
+  await page.clock.fastForward("01:00:00");
+  await expect(created).toHaveText(/^(vor 1 Stunde|Gestern, \d{2}:\d{2})$/);
+  await page.clock.fastForward(2 * 864e5);
+  await expect(created).toHaveText(/^vor [23] Tagen$/);
+  await page.clock.fastForward(8 * 864e5);
+  await expect(created).toHaveText(/^\d{2}\.\d{2}\.\d{4}$/);
+  await expect(created).toHaveAttribute("title", exact);
+
+  // The detail view keeps the absolute date.
+  await page.goto(`/entry/${entry.id}`);
+  await expect(page.locator("#detail-meta")).toContainText(`Erstellt am ${exact}`);
+  await api(request, "DELETE", `/api/entries/${entry.id}`);
 });

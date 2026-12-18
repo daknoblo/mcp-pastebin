@@ -88,6 +88,11 @@ designed for Docker behind an **HTTPS reverse proxy and Cloudflare Access**.
   right (also when sorting by expiry); the line under the title holds format,
   group and expiry. Single entries are deleted only from the open note
   (“Eintrag löschen”); the list has just the multi-select “Auswahl löschen”.
+  The creation date is **bold and relative** (“gerade eben”, “vor 27 Minuten”,
+  “vor 2 Stunden”, “Gestern, 14:17”, “vor 3 Tagen”, from 7 days “08.12.2026”, in the
+  browser’s time zone); the exact date (“18.12.2026, 14:17”) is the tooltip
+  (`<time datetime title aria-label>`) and the text refreshes every minute without
+  reloading. The detail view keeps the absolute date.
 - **AI title suggestions** (optional): paste text or read a text file and
   transfer proposes a short German title. Either pin an Azure AI Foundry
   resource with a service principal through `AZURE_*` variables (like ai-ui; the
