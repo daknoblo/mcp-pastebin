@@ -40,6 +40,19 @@ designed for Docker behind an **HTTPS reverse proxy and Cloudflare Access**.
   cached until the next copy, another entry or a reload). At most 20 parts, the
   rest is cut with a notice. If the browser refuses image clipboard data (older
   Firefox, no HTTPS), the number downloads that part as `<title>-2von3.png`.
+- **Copy for Teams** in the detail view (code, Markdown, rich text, plain text;
+  hidden for files-only entries): puts `text/html` and `text/plain` on the
+  clipboard so a note pastes cleanly into Microsoft Teams chats and channels.
+  The HTML is reduced to what Teams keeps on paste (`<p>`, `<br>`, `<h1>`-`<h3>`,
+  `<b>`, `<i>`, `<s>`, `<a href>` for http/https/mailto, lists including nesting,
+  `<blockquote>`, `<hr>`, plain tables, `<code>`, `<pre><code>` with tabs and
+  indentation); no classes, colours, styles, scripts or images. Markdown task
+  items become ☐/☑, code entries get a bold title line (title and language).
+  Teams does **not** keep syntax highlighting on paste; use *Copy as image* for
+  highlighted code. Content above about 28 KB of HTML is cut at block, list-item,
+  table-row and (for code) line boundaries into parts below 24 KB
+  (`TEAMS_PART_LIMIT` in `teams-model.js`), each headed `(Teil n/m)`; part 1 is
+  copied at once and numbered buttons under the button copy the others.
 - **Multiple files per entry**, drag and drop, progress and resumable 50-MiB
   upload chunks. Files up to **5 GiB each** by default, without exceeding
   Cloudflare's 100-MB request limit. Downloads always use attachment disposition
