@@ -1214,5 +1214,8 @@ test("list rows show the creation date above the size on the right and have no d
   await page.goto(`/entry/${entry.id}`);
   page.once("dialog", dialog => dialog.accept());
   await page.getByRole("button", { name: "Eintrag löschen" }).click();
+  await expect(page).not.toHaveURL(/\/entry\//);
+  await expect(page.locator("#entry-count")).toBeVisible();
   await expect(page.locator("#entries .entry-row", { hasText: "Listenzeile-Layout" })).toHaveCount(0);
+  expect((await request.get(`/api/entries/${entry.id}`)).status()).toBe(404);
 });
