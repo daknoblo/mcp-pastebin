@@ -3,6 +3,7 @@ import { availableLanguages, createEditor, languageForFile } from "./editor.js";
 import { detect } from "./detect.js";
 import { MAX_PART_PX, MAX_PARTS, imageFileName } from "./image-model.js";
 import { createImageSession } from "./image-render.js";
+import { buildTeamsParts, TEAMS_PART_LIMIT } from "./teams-model.js";
 import { MIN_TYPED_LENGTH, significantlyChanged, snippet } from "./title-model.js";
 
 const $ = id => document.getElementById(id);
@@ -64,7 +65,7 @@ async function api(path, options = {}) {
   return response.status === 204 ? null : response.json();
 }
 function show(view) {
-  resetImage();
+  resetParts();
   for (const name of ["list", "new", "detail", "settings"]) $(`${name}-view`).hidden = name !== view;
   if (view === "settings") $("nav-settings").setAttribute("aria-current", "page");
   else $("nav-settings").removeAttribute("aria-current");
@@ -536,6 +537,7 @@ async function loadEntry(id) {
   $("copy-formatted").hidden = !["markdown", "rich"].includes(entry.type);
   $("copy-plain").hidden = entry.type !== "rich";
   $("copy-image").hidden = entry.type === "files" || !entry.content;
+  $("copy-teams").hidden = entry.type === "files" || !entry.content;
   $("source-details").hidden = entry.type !== "markdown";
   $("source-preview").textContent = entry.content;
   $("raw-link").href = `/raw/${entry.id}`;
@@ -653,16 +655,37 @@ async function copyFormatted() {
   notice("Formatierter Inhalt und Klartext wurden kopiert.");
 }
 
+// Numbered buttons below the copy bar: one per part of an image or Teams copy that was split. Only one
+// kind of parts is shown at a time; they stay until the next copy, another entry or a reload.
+function resetParts() {
+  imageState?.session.cancel();
+  imageState = null;
+  teamsState = null;
+  $("image-parts").hidden = true;
+  $("image-part-buttons").replaceChildren();
+}
+function showParts(label, count, ariaLabel) {
+  $("image-parts-label").textContent = label;
+  $("image-part-buttons").replaceChildren(...Array.from({ length: count }, (_, index) => {
+    const button = element("button", "part-pill", String(index + 1));
+    button.type = "button";
+    button.dataset.index = String(index);
+    button.setAttribute("aria-label", ariaLabel(index + 1));
+    return button;
+  }));
+  $("image-parts").hidden = false;
+}
+function markPart(index) {
+  const button = $("image-part-buttons").children[index];
+  button?.classList.add("copied");
+  button?.setAttribute("title", "Bereits kopiert");
+}
+
 // "Als Bild kopieren": the content is rendered once into PNG parts of at most MAX_PART_PX px (Teams
 // cuts taller images). Several parts get numbered buttons; the parts stay cached until the next copy,
 // another entry or a reload.
 let imageState = null;
-function resetImage() {
-  imageState?.session.cancel();
-  imageState = null;
-  $("image-parts").hidden = true;
-  $("image-part-buttons").replaceChildren();
-}
+let teamsState = null;
 function downloadImage(blob, title, index, count) {
   const link = element("a");
   link.href = URL.createObjectURL(blob);
@@ -685,20 +708,7 @@ async function writeImage(blob) {
   }
 }
 function showImageParts(state) {
-  $("image-parts-label").textContent = `In ${state.count} Bilder aufgeteilt (je höchstens ${MAX_PART_PX.toLocaleString("de-DE")} px hoch). Nummer anklicken, um den Teil zu kopieren:`;
-  $("image-part-buttons").replaceChildren(...Array.from({ length: state.count }, (_, index) => {
-    const button = element("button", "part-pill", String(index + 1));
-    button.type = "button";
-    button.dataset.index = String(index);
-    button.setAttribute("aria-label", `Bild ${index + 1} von ${state.count} kopieren`);
-    return button;
-  }));
-  $("image-parts").hidden = false;
-}
-function markImagePart(index) {
-  const button = $("image-part-buttons").children[index];
-  button?.classList.add("copied");
-  button?.setAttribute("title", "Bereits kopiert");
+  showParts(`In ${state.count} Bilder aufgeteilt (je höchstens ${MAX_PART_PX.toLocaleString("de-DE")} px hoch). Nummer anklicken, um den Teil zu kopieren:`, state.count, number => `Bild ${number} von ${state.count} kopieren`);
 }
 async function warmImageParts(state) {
   for (let index = 1; index < state.count && !state.session.cancelled; index++) {
@@ -712,7 +722,7 @@ async function warmImageParts(state) {
 async function copyImage() {
   const button = $("copy-image");
   const entry = currentEntry;
-  resetImage();
+  resetParts();
   const session = createImageSession($("rendered"), getComputedStyle($("detail-content")).backgroundColor);
   button.disabled = true;
   try {
@@ -727,13 +737,13 @@ async function copyImage() {
     const state = imageState = { session, entry, count };
     if (count > 1) showImageParts(state);
     if (!copyError) {
-      markImagePart(0);
+      markPart(0);
       notice(count > 1
         ? `Bild 1 von ${count} kopiert. Der Inhalt ist für ein einzelnes Bild zu hoch (Teams schneidet Bilder über 10.000 px ab) und wurde in ${count} Bilder aufgeteilt; die Nummern unter dem Knopf kopieren die weiteren Teile.${cut}`
         : "Bild kopiert.");
     } else {
       const name = downloadImage(blob, entry.title, 1, count);
-      markImagePart(0);
+      markPart(0);
       notice(`Die Zwischenablage nimmt hier keine Bilder an. ${count > 1 ? `Bild 1 von ${count} wurde als „${name}“ heruntergeladen; die weiteren Teile laden die Nummern herunter.` : `Das Bild wurde als „${name}“ heruntergeladen.`}${cut}`);
     }
     warmImageParts(state);
@@ -741,10 +751,12 @@ async function copyImage() {
     button.disabled = false;
   }
 }
-async function copyImagePart(event) {
+async function copyPart(event) {
   const button = event.target.closest("button[data-index]");
+  if (!button) return;
+  if (teamsState) return copyTeamsPart(teamsState, Number(button.dataset.index));
   const state = imageState;
-  if (!button || !state) return;
+  if (!state) return;
   const index = Number(button.dataset.index);
   const label = `Bild ${index + 1} von ${state.count}`;
   try {
@@ -754,12 +766,51 @@ async function copyImagePart(event) {
     const copyError = await writeImage(blob);
     const data = await blob;
     if (state !== imageState) return;
-    markImagePart(index);
+    markPart(index);
     if (!copyError) notice(`${label} kopiert.`);
     else notice(`Die Zwischenablage nimmt hier keine Bilder an. ${label} wurde als „${downloadImage(data, state.entry.title, index + 1, state.count)}“ heruntergeladen.`);
   } catch (error) {
     if (state === imageState) throw error;
   }
+}
+
+// "Für Teams kopieren": the entry becomes the small HTML subset Teams keeps when pasting (text/html)
+// plus plain text. Entries above one Teams message are cut into parts with numbered buttons. The
+// clipboard write starts synchronously inside the click handler (Safari).
+function writeTeams(part) {
+  if (!navigator.clipboard?.write || !window.ClipboardItem) {
+    return Promise.reject(new Error("Dieser Browser unterstützt keine formatierte Zwischenablage. Bitte HTTPS und einen aktuellen Browser verwenden."));
+  }
+  return navigator.clipboard.write([new ClipboardItem({
+    "text/html": new Blob([part.html], { type: "text/html" }),
+    "text/plain": new Blob([part.plain], { type: "text/plain" }),
+  })]).catch(error => {
+    throw new Error(`Die Zwischenablage hat den Inhalt für Teams nicht angenommen${error?.message ? ` (${error.message})` : ""}. Bitte noch einmal klicken; die Seite muss dafür im Vordergrund sein.`);
+  });
+}
+const NO_HIGHLIGHT = "Teams übernimmt beim Einfügen keine Syntax-Hervorhebung; dafür gibt es „Als Bild kopieren“.";
+async function copyTeams() {
+  const entry = currentEntry;
+  resetParts();
+  const { parts, hasCode } = buildTeamsParts(entry);
+  const written = writeTeams(parts[0]);
+  const hint = hasCode ? ` ${NO_HIGHLIGHT}` : "";
+  await written;
+  if (entry !== currentEntry) return;
+  if (parts.length === 1) {
+    notice(`Für Teams kopiert.${hint}`);
+    return;
+  }
+  teamsState = { parts };
+  showParts(`In ${parts.length} Teile aufgeteilt (je höchstens ${Math.round(TEAMS_PART_LIMIT / 1024)} KB, so viel passt in eine Teams-Nachricht). Nummer anklicken, um den Teil zu kopieren:`, parts.length, number => `Teil ${number} von ${parts.length} kopieren`);
+  markPart(0);
+  notice(`Teil 1 von ${parts.length} für Teams kopiert. Der Inhalt passt nicht in eine Teams-Nachricht und wurde in ${parts.length} Teile aufgeteilt; die Nummern unter dem Knopf kopieren die weiteren Teile, jeden Teil bitte als eigene Nachricht senden.${hint}`);
+}
+async function copyTeamsPart(state, index) {
+  await writeTeams(state.parts[index]);
+  if (state !== teamsState) return;
+  markPart(index);
+  notice(`Teil ${index + 1} von ${state.parts.length} kopiert.`);
 }
 
 function titleContent() {
@@ -1120,7 +1171,8 @@ async function start() {
   $("copy-source").addEventListener("click", task(copySource));
   $("copy-formatted").addEventListener("click", task(copyFormatted));
   $("copy-image").addEventListener("click", task(copyImage));
-  $("image-part-buttons").addEventListener("click", task(copyImagePart));
+  $("copy-teams").addEventListener("click", task(copyTeams));
+  $("image-part-buttons").addEventListener("click", task(copyPart));
   $("copy-plain").addEventListener("click", task(async () => {
     if (!navigator.clipboard) throw new Error("Die Zwischenablage benötigt HTTPS oder localhost.");
     await navigator.clipboard.writeText($("rendered").innerText);

@@ -1044,3 +1044,133 @@ test("copy as image: without image clipboard support every part number downloads
   await expect(page.locator("#notice")).toContainText(`Lang Code-2von${count}.png`);
   await expect(page.locator("#notice")).not.toHaveClass(/error/);
 });
+
+// Records the text of every ClipboardItem part that is written (Chromium would sanitise the HTML on read).
+async function recordClipboardWrites(page) {
+  await page.addInitScript(() => {
+    const write = navigator.clipboard.write.bind(navigator.clipboard);
+    window.__writes = [];
+    navigator.clipboard.write = async items => {
+      const record = {};
+      for (const type of items[0].types) record[type] = await (await items[0].getType(type)).text();
+      window.__writes.push(record);
+      return write(items);
+    };
+  });
+}
+const teamsParts = page => page.evaluate(() => window.__writes);
+
+test("copy for Teams: Markdown, rich text, code and plain text put reduced HTML and plain text on the clipboard", async ({ page, context, request }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await recordClipboardWrites(page);
+  const entries = {
+    markdown: await api(request, "POST", "/api/entries", { type: "markdown", title: "Teams Markdown", content: "# Überschrift\n\nText mit **fett**, *kursiv*, ~~weg~~, `code` und [Link](https://example.com/x) [böse](javascript:alert(1)).\n\n- eins\n  - unter\n- zwei\n\n1. a\n2. b\n\n- [x] fertig\n- [ ] offen\n\n> Zitat\n\n---\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n```go\nfunc main() {\n\tprintln(\"hi\")\n}\n```\n" }),
+    rich: await api(request, "POST", "/api/entries", { type: "rich", title: "Teams Rich", content: "<h2 style=\"color:red\">Rich</h2><p class=\"x\">Hallo <b style=\"font-size:40px\">Welt</b></p><ul><li>eins</li></ul>" }),
+    code: await api(request, "POST", "/api/entries", { type: "code", title: "Teams Code", content: "package main\n\nfunc main() {\n\tprintln(\"x\")\n}\n", language: "Go" }),
+    text: await api(request, "POST", "/api/entries", { type: "text", title: "Teams Text", content: "Erste Zeile\nZweite Zeile\n\nSiehe https://example.com/pfad." }),
+  };
+  const copy = async entry => {
+    await page.goto(`/entry/${entry.id}`);
+    await expect(page.locator("#rendered")).not.toBeEmpty();
+    await page.evaluate(() => { window.__writes = []; });
+    await page.getByRole("button", { name: "Für Teams kopieren" }).click();
+    await expect(page.locator("#notice")).toContainText("Für Teams kopiert.");
+    await expect(page.locator("#image-parts")).toBeHidden();
+    const writes = await teamsParts(page);
+    expect(writes).toHaveLength(1);
+    expect(Object.keys(writes[0]).sort()).toEqual(["text/html", "text/plain"]);
+    expect(writes[0]["text/html"]).not.toMatch(/class=|style=|<script|<img|<span|<input|javascript:/i);
+    const types = await page.evaluate(async () => (await navigator.clipboard.read())[0].types);
+    expect(types).toEqual(expect.arrayContaining(["text/html", "text/plain"]));
+    return writes[0];
+  };
+
+  const markdown = await copy(entries.markdown);
+  expect(markdown["text/html"]).toContain("<h1>Überschrift</h1>");
+  expect(markdown["text/html"]).toContain("<b>fett</b>, <i>kursiv</i>, <s>weg</s>, <code>code</code>");
+  expect(markdown["text/html"]).toContain("<a href=\"https://example.com/x\">Link</a> böse.");
+  expect(markdown["text/html"]).toContain("<ul><li>eins<ul><li>unter</li></ul></li><li>zwei</li></ul>");
+  expect(markdown["text/html"]).toContain("<ol><li>a</li><li>b</li></ol>");
+  expect(markdown["text/html"]).toContain("<li>☑ fertig</li><li>☐ offen</li>");
+  expect(markdown["text/html"]).toContain("<blockquote><p>Zitat</p></blockquote><hr>");
+  expect(markdown["text/html"]).toContain("<table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table>");
+  expect(markdown["text/html"]).toContain("<pre><code>func main() {\n\tprintln(\"hi\")\n}</code></pre>");
+  await expect(page.locator("#notice")).toContainText("keine Syntax-Hervorhebung");
+  expect(markdown["text/plain"]).toContain("- ☑ fertig");
+
+  const rich = await copy(entries.rich);
+  expect(rich["text/html"]).toBe("<h2>Rich</h2><p>Hallo <b>Welt</b></p><ul><li>eins</li></ul>");
+
+  const code = await copy(entries.code);
+  expect(code["text/html"]).toBe("<p><b>Teams Code (Go)</b></p><pre><code>package main\n\nfunc main() {\n\tprintln(\"x\")\n}</code></pre>");
+  expect(code["text/plain"]).toContain("package main\n\nfunc main() {\n\tprintln(\"x\")\n}");
+  await expect(page.locator("#notice")).toContainText("Als Bild kopieren");
+
+  const text = await copy(entries.text);
+  expect(text["text/html"]).toBe("<p>Erste Zeile<br>Zweite Zeile</p><p>Siehe <a href=\"https://example.com/pfad\">https://example.com/pfad</a>.</p>");
+  expect(text["text/plain"]).toBe("Erste Zeile\nZweite Zeile\n\nSiehe https://example.com/pfad.");
+
+  const files = await api(request, "POST", "/api/entries", { type: "files", title: "Nur Datei Teams" });
+  await page.goto(`/entry/${files.id}`);
+  await expect(page.locator("#detail-title")).toHaveText("Nur Datei Teams");
+  await expect(page.locator("#copy-teams")).toBeHidden();
+});
+
+test("copy for Teams: long content is cut into numbered parts that each copy on click", async ({ page, context, request }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await recordClipboardWrites(page);
+  const source = Array.from({ length: 1100 }, (_, i) => `\tfunc f${i}() string { return "Zeile ${i + 1}" } // <Kommentar> & mehr`).join("\n");
+  const entry = await api(request, "POST", "/api/entries", { type: "code", title: "Langer Teams Code", content: source, language: "Go" });
+  await page.goto(`/entry/${entry.id}`);
+  await page.getByRole("button", { name: "Für Teams kopieren" }).click();
+  await expect(page.locator("#notice")).toContainText("Teil 1 von");
+  const buttons = page.getByRole("button", { name: /Teil \d+ von \d+ kopieren/ });
+  const count = await buttons.count();
+  expect(count).toBeGreaterThanOrEqual(3);
+  await expect(page.locator("#image-parts")).toBeVisible();
+  await expect(page.getByRole("button", { name: `Teil 2 von ${count} kopieren` })).toHaveText("2");
+  await expect(buttons.first()).toHaveClass(/copied/);
+  await expect(buttons.nth(1)).not.toHaveClass(/copied/);
+
+  for (let index = 2; index <= count; index++) {
+    await page.getByRole("button", { name: `Teil ${index} von ${count} kopieren` }).click();
+    await expect(page.locator("#notice")).toHaveText(`Teil ${index} von ${count} kopiert.`);
+    await expect(buttons.nth(index - 1)).toHaveClass(/copied/);
+  }
+  const writes = await teamsParts(page);
+  expect(writes).toHaveLength(count);
+  const lines = [];
+  writes.forEach((write, index) => {
+    const html = write["text/html"];
+    expect(Buffer.byteLength(html)).toBeLessThan(24 * 1024);
+    expect(html.startsWith(`<p><b>(Teil ${index + 1}/${count})</b></p>`)).toBeTruthy();
+    expect(html).toMatch(/<pre><code>[\s\S]*<\/code><\/pre>$/);
+    expect(html).not.toMatch(/class=|style=|<span/);
+    lines.push(...html.replace(/^[\s\S]*?<pre><code>|<\/code><\/pre>$/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").split("\n"));
+  });
+  expect(lines.join("\n")).toBe(source);
+  const clipboard = await page.evaluate(async () => (await (await navigator.clipboard.read())[0].getType("text/plain")).text());
+  expect(clipboard).toContain(`(Teil ${count}/${count})`);
+
+  await page.getByRole("button", { name: "Für Teams kopieren" }).click();
+  await expect(buttons.nth(1)).not.toHaveClass(/copied/);
+  await page.getByRole("button", { name: "Als Bild kopieren" }).click();
+  await expect(page.getByRole("button", { name: /Teil \d+ von \d+ kopieren/ })).toHaveCount(0);
+});
+
+test("copy for Teams: a refused or missing clipboard shows an understandable message", async ({ page, request }) => {
+  const entry = await api(request, "POST", "/api/entries", { type: "text", title: "Fehler", content: "Inhalt" });
+  await page.addInitScript(() => {
+    navigator.clipboard.write = () => Promise.reject(new DOMException("Document is not focused.", "NotAllowedError"));
+  });
+  await page.goto(`/entry/${entry.id}`);
+  await page.getByRole("button", { name: "Für Teams kopieren" }).click();
+  await expect(page.locator("#notice")).toContainText("hat den Inhalt für Teams nicht angenommen");
+  await expect(page.locator("#notice")).toHaveClass(/error/);
+
+  await page.addInitScript(() => { delete window.ClipboardItem; });
+  await page.reload();
+  await page.getByRole("button", { name: "Für Teams kopieren" }).click();
+  await expect(page.locator("#notice")).toContainText("keine formatierte Zwischenablage");
+  await expect(page.locator("#image-parts")).toBeHidden();
+});
