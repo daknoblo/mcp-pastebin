@@ -84,6 +84,10 @@ designed for Docker behind an **HTTPS reverse proxy and Cloudflare Access**.
   (title, content byte-exact, format, language, group, expiry; remove existing
   files, add new ones). Saving re-encrypts the entry, keeps the creation date and
   shows “Geändert am”. The title is never replaced automatically while editing.
+- **Overview list**: each row shows the creation date above the size on the
+  right (also when sorting by expiry); the line under the title holds format,
+  group and expiry. Single entries are deleted only from the open note
+  (“Eintrag löschen”); the list has just the multi-select “Auswahl löschen”.
 - **AI title suggestions** (optional): paste text or read a text file and
   transfer proposes a short German title. Either pin an Azure AI Foundry
   resource with a service principal through `AZURE_*` variables (like ai-ui; the
