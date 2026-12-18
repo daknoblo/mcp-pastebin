@@ -1,6 +1,7 @@
 import DOMPurify from "dompurify";
 import { availableLanguages, createEditor, languageForFile } from "./editor.js";
 import { detect } from "./detect.js";
+import { relativeDate } from "./date-model.js";
 import { MAX_PART_PX, MAX_PARTS, imageFileName } from "./image-model.js";
 import { createImageSession } from "./image-render.js";
 import { buildTeamsParts, TEAMS_PART_LIMIT } from "./teams-model.js";
@@ -44,6 +45,9 @@ function bytes(n) {
 }
 function date(value) {
   return new Date(value).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" });
+}
+function refreshRelativeDates() {
+  for (const node of document.querySelectorAll("time.entry-created")) node.textContent = relativeDate(node.dateTime);
 }
 function element(tag, className = "", text = "") {
   const node = document.createElement(tag);
@@ -196,8 +200,11 @@ async function loadList() {
     const groupName = !group && entry.group_id ? groups.find(g => g.id === entry.group_id)?.name : "";
     info.append(link, element("div", "entry-meta", `${typeNames[entry.type]}${groupName ? ` · Gruppe: ${groupName}` : ""} · ${entry.expires ? `Läuft ab: ${date(entry.expires)}` : "Kein Ablaufdatum"}${pending ? ` · ${pending} Upload(s) unvollständig` : ""}`));
     const side = element("div", "entry-side");
-    const created = element("time", "entry-created", date(entry.created));
+    const created = element("time", "entry-created");
     created.dateTime = entry.created;
+    created.title = date(entry.created);
+    created.setAttribute("aria-label", `Erstellt am ${created.title}`);
+    created.textContent = relativeDate(entry.created);
     side.append(created, element("span", "entry-size", bytes(entry.size)));
     row.append(check, element("div", "type-icon", typeIcons[entry.type]), info, side);
     $("entries").append(row);
@@ -1084,6 +1091,8 @@ async function start() {
   $("rich-editor").addEventListener("drop", event => event.preventDefault());
   bindDropzone("new-dropzone", "new-file-input", queueFiles);
   bindDropzone("detail-dropzone", "detail-file-input", uploadFiles);
+  setInterval(refreshRelativeDates, 60e3);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshRelativeDates(); });
   let debounce;
   $("search").addEventListener("input", () => { clearTimeout(debounce); debounce = setTimeout(() => loadList().catch(handleError), 200); });
   $("sort").addEventListener("change", task(loadList));
