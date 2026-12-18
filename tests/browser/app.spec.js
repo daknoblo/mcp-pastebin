@@ -1174,3 +1174,45 @@ test("copy for Teams: a refused or missing clipboard shows an understandable mes
   await expect(page.locator("#notice")).toContainText("keine formatierte Zwischenablage");
   await expect(page.locator("#image-parts")).toBeHidden();
 });
+
+test("list rows show the creation date above the size on the right and have no delete button", async ({ page, request }) => {
+  const expires = new Date(Date.now() + 3 * 864e5).toISOString();
+  const entry = await api(request, "POST", "/api/entries", { type: "text", title: "Listenzeile-Layout", content: "Inhalt", expires });
+  const created = new Date(entry.created).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" });
+  const expiresText = new Date(expires).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" });
+  await page.goto("/");
+  await page.locator("#search").fill("Listenzeile-Layout");
+  const row = page.locator("#entries .entry-row", { hasText: "Listenzeile-Layout" });
+  await expect(row).toHaveCount(1);
+  await expect(row.getByRole("button")).toHaveCount(0);
+
+  const check = async () => {
+    const meta = row.locator(".entry-meta");
+    await expect(meta).toContainText(`Läuft ab: ${expiresText}`);
+    await expect(meta).not.toContainText(created);
+    const date = row.locator(".entry-created");
+    const size = row.locator(".entry-size");
+    await expect(date).toHaveText(created);
+    await expect(size).toHaveText(/KiB|B$/);
+    const [r, d, s] = await Promise.all([row, date, size].map(l => l.boundingBox()));
+    expect(s.y).toBeGreaterThan(d.y + d.height - 1);
+    expect(Math.abs((d.x + d.width) - (s.x + s.width))).toBeLessThan(1.5);
+    expect(r.x + r.width - (s.x + s.width)).toBeLessThan(r.width / 4);
+    expect(Math.abs((d.y + s.y + s.height) / 2 - (r.y + r.height / 2))).toBeLessThan(4);
+    expect(r.x + r.width).toBeLessThanOrEqual(page.viewportSize().width);
+  };
+  await check();
+  await page.locator("#sort").selectOption("expires");
+  await expect(row).toHaveCount(1);
+  await check();
+  await page.setViewportSize({ width: 375, height: 800 });
+  await check();
+  await expect(row.locator(".entry-title")).toBeVisible();
+  await page.locator("#search").fill("");
+
+  // Single entries are deleted from the open note only.
+  await page.goto(`/entry/${entry.id}`);
+  page.once("dialog", dialog => dialog.accept());
+  await page.getByRole("button", { name: "Eintrag löschen" }).click();
+  await expect(page.locator("#entries .entry-row", { hasText: "Listenzeile-Layout" })).toHaveCount(0);
+});

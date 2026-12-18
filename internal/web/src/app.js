@@ -194,15 +194,12 @@ async function loadList() {
     link.href = `/entry/${entry.id}`;
     const pending = entry.files.filter(f => !f.complete).length;
     const groupName = !group && entry.group_id ? groups.find(g => g.id === entry.group_id)?.name : "";
-    info.append(link, element("div", "entry-meta", `${typeNames[entry.type]}${groupName ? ` · Gruppe: ${groupName}` : ""} · ${date(entry.created)} · ${entry.expires ? `Läuft ab: ${date(entry.expires)}` : "Kein Ablaufdatum"}${pending ? ` · ${pending} Upload(s) unvollständig` : ""}`));
-    const remove = element("button", "delete secondary danger", "Löschen");
-    remove.type = "button";
-    remove.addEventListener("click", task(async () => {
-      if (!confirm("Diesen Eintrag einschließlich aller Dateien unwiderruflich löschen?")) return;
-      await api(`/api/entries/${entry.id}`, { method: "DELETE" });
-      await loadList();
-    }));
-    row.append(check, element("div", "type-icon", typeIcons[entry.type]), info, element("span", "entry-size", bytes(entry.size)), remove);
+    info.append(link, element("div", "entry-meta", `${typeNames[entry.type]}${groupName ? ` · Gruppe: ${groupName}` : ""} · ${entry.expires ? `Läuft ab: ${date(entry.expires)}` : "Kein Ablaufdatum"}${pending ? ` · ${pending} Upload(s) unvollständig` : ""}`));
+    const side = element("div", "entry-side");
+    const created = element("time", "entry-created", date(entry.created));
+    created.dateTime = entry.created;
+    side.append(created, element("span", "entry-size", bytes(entry.size)));
+    row.append(check, element("div", "type-icon", typeIcons[entry.type]), info, side);
     $("entries").append(row);
   }
   updateSelected();
