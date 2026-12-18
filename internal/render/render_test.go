@@ -31,6 +31,23 @@ func TestSanitizingAndMarkdown(t *testing.T) {
 	}
 }
 
+func TestTaskListCheckboxesSurviveSanitizing(t *testing.T) {
+	r := New()
+	html, err := r.HTML("markdown", "", "- [x] erledigt\n- [ ] offen\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(html, `type="checkbox"`) != 2 || !strings.Contains(html, "checked") || !strings.Contains(html, "disabled") {
+		t.Fatalf("task checkboxes missing: %s", html)
+	}
+	for _, bad := range []string{`type="text"`, `onclick`, `name=`, `value=`} {
+		got := r.Sanitize(`<input type="text" onclick="x()" name="a" value="b"><input type="checkbox" onclick="x()" name="a" value="b">`)
+		if strings.Contains(got, bad) {
+			t.Fatalf("%q survived: %s", bad, got)
+		}
+	}
+}
+
 func TestCodeHighlightingAndExtension(t *testing.T) {
 	r := New()
 	source := "package main\r\n\t// <script> & trailing  \r\n"

@@ -36,6 +36,8 @@ type azureMock struct {
 	chatModels   []string
 	chatAuth     []string
 	chatAPIKeys  []string
+	respModels   []string
+	respEfforts  []string
 	armStatus    int
 	chatStatus   int
 	chatDelay    time.Duration
@@ -83,10 +85,15 @@ func newAzureMock(t *testing.T) *azureMock {
 			return
 		}
 		item := func(name, model, state string) string {
-			return fmt.Sprintf(`{"id":%q,"name":%q,"properties":{"model":{"name":%q,"version":"1","format":"OpenAI"},"provisioningState":%q}}`, testResourceID+"/deployments/"+name, name, model, state)
+			format := "OpenAI"
+			if strings.HasPrefix(model, "phi") {
+				format = "Microsoft"
+			}
+			return fmt.Sprintf(`{"id":%q,"name":%q,"properties":{"model":{"name":%q,"version":"1","format":%q},"provisioningState":%q}}`, testResourceID+"/deployments/"+name, name, model, format, state)
 		}
 		if r.URL.Query().Get("page") == "2" {
-			fmt.Fprintf(w, `{"value":[%s]}`, item("embed", "text-embedding-3-large", "Succeeded"))
+			fmt.Fprintf(w, `{"value":[%s,%s,%s,%s]}`, item("embed", "text-embedding-3-large", "Succeeded"), item("astra", "gpt-6.3-astra", "Succeeded"),
+				item("phi", "phi-4-mini-instruct", "Succeeded"), item("mystery", "mystery-model-9", "Succeeded"))
 			return
 		}
 		fmt.Fprintf(w, `{"value":[%s,%s],"nextLink":%q}`, item("gpt-4o-mini", "gpt-4o-mini", "Succeeded"), item("gpt-busy", "gpt-4o", "Creating"),
@@ -107,6 +114,23 @@ func newAzureMock(t *testing.T) *azureMock {
 			return
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]string{"content": "Foundry-Titel"}}}})
+	})
+	mux.HandleFunc("POST /openai/v1/responses", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Model     string `json:"model"`
+			Reasoning struct {
+				Effort string `json:"effort"`
+			} `json:"reasoning"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		m.mu.Lock()
+		m.respModels = append(m.respModels, body.Model)
+		m.respEfforts = append(m.respEfforts, body.Reasoning.Effort)
+		m.chatAuth = append(m.chatAuth, r.Header.Get("Authorization"))
+		m.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": "completed", "output": []any{
+			map[string]any{"type": "message", "content": []any{map[string]any{"type": "output_text", "text": "Responses-Titel"}}},
+		}})
 	})
 	m.Server = httptest.NewServer(mux)
 	t.Cleanup(m.Close)
@@ -225,7 +249,7 @@ func TestFoundryModeDiscoversDeploymentsAndWritesTitles(t *testing.T) {
 		t.Fatalf("refresh: %v", refreshed)
 	}
 	names := deploymentNames(f)
-	if len(names) != 3 || !names["gpt-4o-mini"] || names["gpt-busy"] || names["embed"] {
+	if len(names) != 6 || !names["gpt-4o-mini"] || names["gpt-busy"] || names["embed"] || !names["astra"] || !names["phi"] || names["mystery"] {
 		t.Fatalf("pagination or classification wrong: %v", names)
 	}
 
@@ -263,6 +287,41 @@ func TestFoundryModeDiscoversDeploymentsAndWritesTitles(t *testing.T) {
 		}
 		if scopes[foundry.InferenceScope] != 1 || len(scopes) != 2 {
 			t.Errorf("tokens must be requested per scope and cached: %v", scopes)
+		}
+	})
+	rig.assertNoSecrets(t)
+}
+
+func TestFoundryModeUsesResponsesForGPT6AndExplainsUnselectableDeployments(t *testing.T) {
+	rig := newFoundryRig(t, nil)
+	refreshed := rig.call(t, "POST", "/api/settings/ai/deployments", "", 200)
+	reasons := map[string]string{}
+	for _, d := range refreshed["ai"].(map[string]any)["foundry"].(map[string]any)["deployments"].([]any) {
+		d := d.(map[string]any)
+		reasons[d["name"].(string)], _ = d["reason"].(string)
+	}
+	if reasons["astra"] != "" || reasons["phi"] != "" || !strings.Contains(reasons["mystery"], "Profil-Tabelle") || !strings.Contains(reasons["embed"], "Embedding") {
+		t.Fatalf("reasons: %v", reasons)
+	}
+	rig.call(t, "PUT", "/api/settings/ai", `{"enabled":true,"deployment":"astra"}`, 200)
+	if test := rig.call(t, "POST", "/api/settings/ai/test", `{}`, 200); test["ok"] != true {
+		t.Fatalf("connection test: %v", test)
+	}
+
+	// A restart loses the snapshot; the saved selection keeps working without saving again.
+	rig.h = rig.server(t, foundryConfig(nil))
+	title := rig.call(t, "POST", "/api/title", `{"content":"Irgendein Inhalt"}`, 200)
+	if title["title"] != "Responses-Titel" || title["source"] != "ai" {
+		t.Fatalf("title: %v", title)
+	}
+	rig.mock.set(func(m *azureMock) {
+		if len(m.chatModels) != 0 || len(m.respModels) != 2 || m.respModels[0] != "astra" || m.respEfforts[1] != "low" {
+			t.Errorf("Responses API with deployment name and lowest effort: chat=%v responses=%v %v", m.chatModels, m.respModels, m.respEfforts)
+		}
+		for _, auth := range m.chatAuth {
+			if auth != "Bearer "+inferenceToken {
+				t.Errorf("inference token expected: %q", auth)
+			}
 		}
 	})
 	rig.assertNoSecrets(t)
@@ -312,9 +371,9 @@ func TestFoundryModeTimeout(t *testing.T) {
 	rig := newFoundryRig(t, nil)
 	rig.call(t, "POST", "/api/settings/ai/deployments", "", 200)
 	rig.call(t, "PUT", "/api/settings/ai", `{"enabled":true,"deployment":"gpt-4o-mini"}`, 200)
-	old := ai.Timeout
-	ai.Timeout = 150 * time.Millisecond
-	t.Cleanup(func() { ai.Timeout = old })
+	old, oldRetry := ai.Timeout, foundry.RetryDelay
+	ai.Timeout, foundry.RetryDelay = 150*time.Millisecond, time.Millisecond
+	t.Cleanup(func() { ai.Timeout, foundry.RetryDelay = old, oldRetry })
 	rig.mock.set(func(m *azureMock) { m.chatDelay = time.Second })
 
 	test := rig.call(t, "POST", "/api/settings/ai/test", `{}`, 200)

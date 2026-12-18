@@ -26,6 +26,33 @@ designed for Docker behind an **HTTPS reverse proxy and Cloudflare Access**.
 - **Rich text** pasted from Word or websites: headings, emphasis, links, lists
   and tables, sanitized before storage. Copy formatted text or plain text only.
 - **Plain text** without formatting or content changes.
+- **Copy as image** in the detail view (all formats): renders the displayed
+  content (syntax highlighting and line numbers, rendered Markdown, rich text,
+  plain text; the whole content, not just the visible part) as a PNG on the
+  clipboard, at least 2x resolution. It is built in the browser with the bundled
+  `html-to-image`; nothing leaves the page and the CSP is unchanged. Microsoft
+  Teams cuts pasted images taller than 10,000 px, so content is split into
+  parts of at most 9,600 px (`MAX_PART_PX` in `image-model.js`), at line or
+  block boundaries (code lines keep their numbers, Markdown and rich text break
+  between paragraphs and blocks; only a single block taller than a part is cut
+  inside). One part goes straight to the clipboard; for several parts, numbered
+  buttons under the button copy exactly that part (parts are rendered once and
+  cached until the next copy, another entry or a reload). At most 20 parts, the
+  rest is cut with a notice. If the browser refuses image clipboard data (older
+  Firefox, no HTTPS), the number downloads that part as `<title>-2von3.png`.
+- **Copy for Teams** in the detail view (code, Markdown, rich text, plain text;
+  hidden for files-only entries): puts `text/html` and `text/plain` on the
+  clipboard so a note pastes cleanly into Microsoft Teams chats and channels.
+  The HTML is reduced to what Teams keeps on paste (`<p>`, `<br>`, `<h1>`-`<h3>`,
+  `<b>`, `<i>`, `<s>`, `<a href>` for http/https/mailto, lists including nesting,
+  `<blockquote>`, `<hr>`, plain tables, `<code>`, `<pre><code>` with tabs and
+  indentation); no classes, colours, styles, scripts or images. Markdown task
+  items become ☐/☑, code entries get a bold title line (title and language).
+  Teams does **not** keep syntax highlighting on paste; use *Copy as image* for
+  highlighted code. Content above about 28 KB of HTML is cut at block, list-item,
+  table-row and (for code) line boundaries into parts below 24 KB
+  (`TEAMS_PART_LIMIT` in `teams-model.js`), each headed `(Teil n/m)`; part 1 is
+  copied at once and numbered buttons under the button copy the others.
 - **Multiple files per entry**, drag and drop, progress and resumable 50-MiB
   upload chunks. Files up to **5 GiB each** by default, without exceeding
   Cloudflare's 100-MB request limit. Downloads always use attachment disposition
@@ -57,10 +84,20 @@ designed for Docker behind an **HTTPS reverse proxy and Cloudflare Access**.
   (title, content byte-exact, format, language, group, expiry; remove existing
   files, add new ones). Saving re-encrypts the entry, keeps the creation date and
   shows “Geändert am”. The title is never replaced automatically while editing.
+- **Overview list**: each row shows the creation date above the size on the
+  right (also when sorting by expiry); the line under the title holds format,
+  group and expiry. Single entries are deleted only from the open note
+  (“Eintrag löschen”); the list has just the multi-select “Auswahl löschen”.
+  The creation date is **bold and relative** (“gerade eben”, “vor 27 Minuten”,
+  “vor 2 Stunden”, “Gestern, 14:17”, “vor 3 Tagen”, from 7 days “08.12.2026”, in the
+  browser’s time zone); the exact date (“18.12.2026, 14:17”) is the tooltip
+  (`<time datetime title aria-label>`) and the text refreshes every minute without
+  reloading. The detail view keeps the absolute date.
 - **AI title suggestions** (optional): paste text or read a text file and
   transfer proposes a short German title. Either pin an Azure AI Foundry
   resource with a service principal through `AZURE_*` variables (like ai-ui; the
-  settings page lists the discovered deployments) or configure an
+  settings page lists the deployments of all OpenAI/AIServices accounts in the
+  resource group of `AZURE_RESOURCE_ID`) or configure an
   OpenAI-compatible, Azure OpenAI or Foundry endpoint with an API key on the
   settings page (stored encrypted, never shown again, with a connection test);
   see [KI-Titel](#ki-titel). Only the server calls
@@ -151,27 +188,53 @@ Es gibt zwei Modi:
 **Foundry-Modus (Service Principal, wie ai-ui).** Gesetzt wird `AZURE_RESOURCE_ID` plus
 `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` und `AZURE_CLIENT_SECRET` (optional `AZURE_ENDPOINT`, `…/openai/v1`,
 als Festlegung statt Ermittlung). transfer holt per Client-Credentials ein Token (kein Azure-CLI, kein SDK),
-liest Endpunkt und Deployments aus den ARM-Metadaten der Ressource und ruft den Chat mit dem Token auf.
-Die Einstellungsseite zeigt Ressource und Endpunkt nur lesend; das Deployment wählst du dort aus
-(„Deployments aktualisieren“ lädt die Liste neu) und es wird gespeichert. Umgebungswerte haben Vorrang
+liest Endpunkte und Deployments aus den ARM-Metadaten und ruft den Chat mit dem Token auf.
+`AZURE_RESOURCE_ID` ist der **Anker**; zusätzlich findet transfer wie ai-ui über die ARM-Liste „Accounts – List By
+Resource Group“ alle **OpenAI-/AIServices-Konten derselben Ressourcengruppe** (andere Arten wie Document
+Intelligence werden ignoriert). So funktionieren Deployments in anderen Ressourcen oder Regionen ohne
+Umkonfiguration; es gibt keine neue Variable. Jedes Konto hat seinen eigenen Endpunkt, gelesen wird mit höchstens
+vier parallelen Anfragen, Zeitlimits und Wiederholungen bei vorübergehenden Fehlern (Timeout, 408, 429, 5xx).
+Ein Deployment ist über **Konto + Deployment-Name** eindeutig (derselbe Name kann in zwei Konten vorkommen);
+die Auswahl speichert beides, die Liste zeigt z. B. „gpt-6.3-astra · ddf6-foundry-pl“. **Der Chat-Aufruf geht an
+den Endpunkt des Kontos, in dem das gewählte Deployment liegt**, nicht an den des Ankers; das Token wird nur für
+von ARM gemeldete Endpunkte dieser Konten ausgestellt. `AZURE_ENDPOINT` bleibt eine Festlegung nur für das
+Anker-Konto. Eine Auswahl aus früheren Versionen ohne Konto wird dem Anker-Konto bzw. dem Konto mit dem
+eindeutigen Namen zugeordnet und dabei gespeichert.
+Die Einstellungsseite zeigt Ressource und den Endpunkt des gewählten Deployments nur lesend; das Deployment wählst
+du dort aus („Deployments aktualisieren“ lädt die Liste neu) und es wird gespeichert. Umgebungswerte haben Vorrang
 und sind gesperrt; die manuellen Felder entfallen, bleiben aber unangetastet gespeichert. Das Secret steht
 nur in der Umgebung, wird weder gespeichert noch angezeigt noch protokolliert. Ist die Konfiguration
 unvollständig, zeigt die Einstellungsseite, welche Variable fehlt; Titel kommen dann lokal.
 
+Welche Deployments wählbar sind, entscheidet wie in ai-ui eine **Profil-Tabelle** (`modelProfiles` in
+`internal/foundry/catalog.go`), weil ARM bei neuen Modellen Capability-Metadaten weglässt oder unvollständig
+liefert; die ARM-Capabilities sind nur ein Zusatzhinweis (`chatCompletion=false` sperrt, `chatCompletion=true`
+macht ein unbekanntes Modell auf einem bekannten Format wählbar). Nicht wählbare Deployments (Embedding, Bild,
+Audio/Realtime, Pro/Codex, Anthropic, Batch, unbekannte Modelle) stehen in der Auswahl darunter ausgegraut mit
+Grund. Modelle der Familien GPT-6 (Astra), GPT-5.5 und GPT-5.6 spricht transfer für Titel und „Verbindung
+testen“ über die **Responses-API** an (niedrigste Reasoning-Stufe, kurze Ausgabe), alle anderen über Chat
+Completions. **Ein neues Modell muss wie in ai-ui in `modelProfiles` eingetragen werden** (und bei Responses-Pflicht
+in `UsesResponses`), sonst erscheint es mit dem Grund „unbekanntes Modell“ ausgegraut.
+
 **Manueller Modus** (ohne `AZURE_RESOURCE_ID`): Provider, Endpunkt, Modell/Deployment und API-Key in den
 Einstellungen, wie bisher (Key verschlüsselt gespeichert, nie wieder angezeigt).
 
-Benötigte Azure-Rollen für den Service Principal, jeweils auf der Ressource (Ressourcen-Scope):
+Benötigte Azure-Rollen für den Service Principal:
 
-- **Cognitive Services OpenAI User** für den Titel-Aufruf und „Verbindung testen“.
-- **Reader** (ARM-Lesezugriff auf Konto und Deployments) für „Deployments aktualisieren“ und die
-  Endpunkt-Ermittlung. Ohne ARM-Lesezugriff kennt transfer weder die Deployments noch den Endpunkt (auch
-  `AZURE_ENDPOINT` wird dagegen geprüft), und es gibt keine KI-Titel; Rollenzuweisungen brauchen einige Minuten.
+- **Reader auf der Ressourcengruppe** (ARM-Lesezugriff): listet die Konten der Gruppe auf und liest Endpunkte und
+  Deployments für „Deployments aktualisieren“. Fehlt Reader auf der Gruppe, nutzt transfer nur das Konto aus
+  `AZURE_RESOURCE_ID` (dafür reicht Reader auf dem Konto) und zeigt auf der Einstellungsseite einen Hinweis;
+  zuletzt gelesene Daten bleiben erhalten. Ohne ARM-Lesezugriff kennt transfer weder Deployments noch Endpunkte
+  (auch `AZURE_ENDPOINT` wird dagegen geprüft), und es gibt keine KI-Titel.
+- **Cognitive Services OpenAI User auf jedem genutzten Konto** (oder auf der Gruppe) für den Titel-Aufruf und
+  „Verbindung testen“.
+- Fällt ein einzelnes Konto aus (Rolle fehlt, Fehler, Zeitlimit), bleiben die übrigen und die letzten bekannten
+  Daten dieses Kontos nutzbar; ein Hinweis nennt das Konto. Rollenzuweisungen brauchen einige Minuten.
 
 Derselbe Service Principal wie für ai-ui kann verwendet werden; die Rollen müssen dann zusätzlich auf der
-Ressource zugewiesen sein, die transfer nutzt (nur Lesen und Chat, transfer vergibt nie Rollen und ändert
-nichts in Azure). Anlegen wie in ai-ui: `az ad sp create-for-rbac --role 'Cognitive Services OpenAI User' --scopes <Ressourcen-ID>`,
-danach zusätzlich `az role assignment create --role Reader --assignee <appId> --scope <Ressourcen-ID>`.
+Ressourcengruppe bzw. den Konten zugewiesen sein, die transfer nutzt (nur Lesen und Chat, transfer vergibt nie Rollen
+und ändert nichts in Azure). Anlegen wie in ai-ui: `az ad sp create-for-rbac --role 'Cognitive Services OpenAI User' --scopes <Gruppen-ID>`,
+danach zusätzlich `az role assignment create --role Reader --assignee <appId> --scope <Gruppen-ID>`.
 Das Secret läuft ab (bei ai-ui standardmäßig nach einem Jahr); vor Ablauf ein neues Secret in `.env` eintragen.
 
 Zum Titel-Aufruf werden höchstens die ersten ca. 4.000 Zeichen des Inhalts an Azure gesendet; ohne Einrichtung,

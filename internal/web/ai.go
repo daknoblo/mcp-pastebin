@@ -40,13 +40,24 @@ type aiView struct {
 }
 
 type foundryView struct {
-	ResourceID     string               `json:"resource_id"`
+	ResourceID string `json:"resource_id"`
+	// Endpoint belongs to the account of the selected deployment (else the anchor account).
 	Endpoint       string               `json:"endpoint"`
 	EndpointPinned bool                 `json:"endpoint_pinned"`
+	Account        string               `json:"account"`
 	Deployment     string               `json:"deployment"`
+	Accounts       []foundryAccountView `json:"accounts"`
 	Deployments    []foundry.Deployment `json:"deployments"`
+	Warnings       []string             `json:"warnings"`
 	RefreshedAt    *time.Time           `json:"refreshed_at,omitempty"`
 	Error          string               `json:"error,omitempty"`
+}
+
+type foundryAccountView struct {
+	Name     string `json:"name"`
+	Location string `json:"location,omitempty"`
+	Endpoint string `json:"endpoint"`
+	Anchor   bool   `json:"anchor"`
 }
 
 func (s *Server) foundryMode() bool { return s.config.AzureResourceID != "" }
@@ -71,14 +82,27 @@ func (s *Server) viewAI(c ai.Settings) aiView {
 	}
 	// In Foundry mode the environment wins; stored manual fields are neither used nor shown.
 	v.Mode, v.Provider, v.Endpoint, v.Model, v.KeySet = "foundry", ai.ProviderFoundry, "", "", false
-	f := &foundryView{ResourceID: s.config.AzureResourceID, Deployment: c.Deployment, Deployments: []foundry.Deployment{}}
+	f := &foundryView{ResourceID: s.config.AzureResourceID, Account: c.Account, Deployment: c.Deployment, Accounts: []foundryAccountView{}, Deployments: []foundry.Deployment{}, Warnings: []string{}}
 	if s.foundryErr != nil {
 		f.Error = s.foundryErr.Error()
 	} else {
 		snap := s.foundry.Snapshot()
-		f.Endpoint, f.EndpointPinned = s.foundry.KnownEndpoint(), s.foundry.EndpointPinned()
-		if snap.Deployments != nil {
-			f.Deployments = snap.Deployments
+		f.EndpointPinned = s.foundry.EndpointPinned()
+		// A selection saved before accounts existed belongs to the account that holds the name.
+		selected, _, found, _ := snap.Find(c.Account, c.Deployment)
+		if found && c.Account == "" {
+			f.Account = selected.Name
+		}
+		for _, a := range snap.Accounts {
+			anchor := strings.EqualFold(a.ID, s.config.AzureResourceID)
+			f.Accounts = append(f.Accounts, foundryAccountView{Name: a.Name, Location: a.Location, Endpoint: a.Endpoint, Anchor: anchor})
+			if (found && a.Name == selected.Name) || (!found && anchor) {
+				f.Endpoint = a.Endpoint
+			}
+		}
+		f.Deployments = snap.Deployments()
+		if snap.Warnings != nil {
+			f.Warnings = snap.Warnings
 		}
 		if !snap.RefreshedAt.IsZero() {
 			f.RefreshedAt = &snap.RefreshedAt
@@ -105,8 +129,10 @@ type aiInput struct {
 	APIVersion string `json:"api_version"`
 	APIKey     string `json:"api_key"`
 	RemoveKey  bool   `json:"remove_key"`
-	// Deployment is only used in Foundry mode.
+	// Deployment and Account are only used in Foundry mode. An empty Account
+	// means the deployment name alone (anchor account first, else unique).
 	Deployment string `json:"deployment"`
+	Account    string `json:"account"`
 }
 
 func sameTarget(a, b ai.Settings) bool {
@@ -207,9 +233,12 @@ func (s *Server) title(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	if s.foundryMode() {
 		// Without a usable Foundry setup the local heuristic runs, like for any failing endpoint.
-		cur, err = s.foundrySettings(ctx, cur)
+		stored := cur
+		cur, err = s.foundrySettings(ctx, stored)
 		if err != nil {
 			s.log.Warn("Foundry-Endpunkt nicht verfügbar", "error", err)
+		} else if stored.Account == "" && cur.Account != "" {
+			s.assignAccount(stored.Deployment, cur.Account)
 		}
 	}
 	title, fromAI, err := s.ai.Title(ctx, cur, input.Content)
@@ -224,9 +253,9 @@ func (s *Server) title(w http.ResponseWriter, r *http.Request) {
 }
 
 // foundrySettings turns the stored selection into request settings: the
-// endpoint comes from the environment or the ARM metadata and requests are
-// authorized with the service principal. A disabled or incomplete selection
-// yields settings that are not ready.
+// endpoint is the one of the account that holds the deployment (from the ARM
+// metadata) and requests are authorized with the service principal. A disabled
+// or incomplete selection yields settings that are not ready.
 func (s *Server) foundrySettings(ctx context.Context, stored ai.Settings) (ai.Settings, error) {
 	if s.foundryErr != nil {
 		return ai.Settings{}, s.foundryErr
@@ -234,16 +263,69 @@ func (s *Server) foundrySettings(ctx context.Context, stored ai.Settings) (ai.Se
 	if !stored.Enabled || stored.Deployment == "" {
 		return ai.Settings{}, nil
 	}
-	endpoint, err := s.foundry.Endpoint(ctx)
+	target, err := s.foundry.Resolve(ctx, stored.Account, stored.Deployment)
 	if err != nil {
 		return ai.Settings{}, err
 	}
-	return ai.Settings{Enabled: true, Provider: ai.ProviderFoundry, Endpoint: endpoint, Model: stored.Deployment, Authorize: s.foundry.Authorize}, nil
+	return ai.Settings{
+		Enabled: true, Provider: ai.ProviderFoundry, Endpoint: target.Endpoint, Model: stored.Deployment, Account: target.Account,
+		ModelIdentity: target.Model, Authorize: s.foundry.Authorize,
+	}, nil
+}
+
+// assignAccount stores the account of a selection that predates accounts, so
+// it stays bound to that account when another account later gets the same name.
+func (s *Server) assignAccount(deployment, account string) {
+	cur, err := s.loadAI()
+	if err != nil || cur.Account != "" || cur.Deployment != deployment {
+		return
+	}
+	cur.Account = account
+	payload, err := json.Marshal(cur)
+	if err == nil {
+		err = s.store.SetSetting(aiSettingName, payload)
+	}
+	if err != nil {
+		s.log.Warn("Konto der Deployment-Auswahl konnte nicht gespeichert werden", "error", err)
+	}
 }
 
 func cleanDeployment(name string) (string, bool) {
 	name = strings.TrimSpace(name)
 	return name, len(name) <= 200 && !strings.ContainsFunc(name, func(r rune) bool { return r < ' ' || r == 0x7f || strings.ContainsRune("/\\?#%", r) })
+}
+
+func cleanAccount(name string) (string, bool) {
+	name = strings.TrimSpace(name)
+	return name, name == "" || (len(name) <= 128 && !strings.ContainsFunc(name, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z') && !(r >= 'A' && r <= 'Z') && !(r >= '0' && r <= '9') && r != '-'
+	}))
+}
+
+// selectDeployment finds a selectable deployment, reading the group from Azure
+// when the snapshot does not know it yet. The message is set when it fails.
+func (s *Server) selectDeployment(ctx context.Context, account, deployment string) (found foundry.Account, status int, message string) {
+	for attempt := 0; attempt < 2; attempt++ {
+		a, d, ok, ambiguous := s.foundry.Snapshot().Find(account, deployment)
+		switch {
+		case ambiguous:
+			return foundry.Account{}, 400, "Das Deployment „" + deployment + "“ gibt es in mehreren Konten. Bitte es mit Konto aus der Liste auswählen."
+		case ok && d.Usable:
+			return a, 0, ""
+		case ok:
+			return foundry.Account{}, 400, "Das Deployment „" + deployment + "“ ist kein Chat-Modell: " + d.Reason + "."
+		case attempt == 0:
+			if _, err := s.foundry.Refresh(ctx); err != nil {
+				s.log.Warn("Foundry-Deployments ermitteln fehlgeschlagen", "error", err)
+				return foundry.Account{}, 502, foundryMessage(err, deployment)
+			}
+		}
+	}
+	where := "in der Ressourcengruppe"
+	if account != "" {
+		where = "im Konto „" + account + "“"
+	}
+	return foundry.Account{}, 400, "Das Deployment „" + deployment + "“ gibt es " + where + " nicht."
 }
 
 // putFoundryAI saves the switch and the selected deployment. Manual fields stay
@@ -263,27 +345,25 @@ func (s *Server) putFoundryAI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	deployment, valid := cleanDeployment(in.Deployment)
+	account, accountValid := cleanAccount(in.Account)
 	switch {
-	case !valid:
-		s.fail(w, r, 400, "Ungültiger Deployment-Name", nil)
+	case !valid || !accountValid:
+		s.fail(w, r, 400, "Ungültiger Deployment- oder Kontoname", nil)
 		return
 	case in.Enabled && deployment == "":
 		s.fail(w, r, 400, "Bitte ein Deployment auswählen. Mit „Deployments aktualisieren“ lädt Transfer die Liste aus Azure.", nil)
 		return
 	case in.Enabled:
-		if !s.foundry.Snapshot().Has(deployment) {
-			if _, err := s.foundry.Refresh(r.Context()); err != nil {
-				s.log.Warn("Foundry-Deployments ermitteln fehlgeschlagen", "error", err)
-				s.fail(w, r, 502, err.Error(), nil)
-				return
-			}
-		}
-		if !s.foundry.Snapshot().Has(deployment) {
-			s.fail(w, r, 400, "Das Deployment „"+deployment+"“ gibt es in der Ressource nicht oder es ist kein Chat-Modell.", nil)
+		found, status, message := s.selectDeployment(r.Context(), account, deployment)
+		if status != 0 {
+			s.fail(w, r, status, message, nil)
 			return
 		}
+		account = found.Name
+	case deployment == "":
+		account = ""
 	}
-	cur.Enabled, cur.Deployment = in.Enabled, deployment
+	cur.Enabled, cur.Deployment, cur.Account = in.Enabled, deployment, account
 	var payload []byte
 	if cur.Enabled || cur.Endpoint != "" || cur.Model != "" || cur.Deployment != "" {
 		if payload, err = json.Marshal(cur); err != nil {
@@ -311,7 +391,7 @@ func foundryMessage(err error, deployment string) string {
 		case http.StatusUnauthorized:
 			return "Azure hat das Zugriffstoken abgelehnt (HTTP 401). Service Principal, Tenant und Ressource prüfen."
 		case http.StatusForbidden:
-			return "Zugriff verweigert (HTTP 403). Der Service Principal braucht auf der Ressource die Rolle „Cognitive Services OpenAI User“ (neue Rollenzuweisungen brauchen einige Minuten)."
+			return "Zugriff verweigert (HTTP 403). Der Service Principal braucht auf dem Konto des Deployments die Rolle „Cognitive Services OpenAI User“ (neue Rollenzuweisungen brauchen einige Minuten)."
 		case http.StatusNotFound:
 			return "Das Deployment „" + deployment + "“ wurde nicht gefunden (HTTP 404). „Deployments aktualisieren“ wählen und das Deployment neu auswählen."
 		case http.StatusTooManyRequests:
@@ -335,18 +415,19 @@ func (s *Server) testFoundryAI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	deployment, valid := cleanDeployment(in.Deployment)
-	if !valid {
-		s.fail(w, r, 400, "Ungültiger Deployment-Name", nil)
+	account, accountValid := cleanAccount(in.Account)
+	if !valid || !accountValid {
+		s.fail(w, r, 400, "Ungültiger Deployment- oder Kontoname", nil)
 		return
 	}
 	if deployment == "" {
-		deployment = cur.Deployment
+		deployment, account = cur.Deployment, cur.Account
 	}
 	if deployment == "" {
 		writeJSON(w, 200, map[string]any{"ok": false, "message": "Bitte zuerst ein Deployment auswählen."})
 		return
 	}
-	test, err := s.foundrySettings(r.Context(), ai.Settings{Enabled: true, Deployment: deployment})
+	test, err := s.foundrySettings(r.Context(), ai.Settings{Enabled: true, Deployment: deployment, Account: account})
 	if err == nil {
 		err = s.ai.Ping(r.Context(), test)
 	}
@@ -379,15 +460,21 @@ func (s *Server) refreshDeployments(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"ok": false, "message": foundryMessage(err, ""), "ai": s.viewAI(cur)})
 		return
 	}
-	usable := 0
-	for _, d := range snap.Deployments {
-		if d.Usable {
-			usable++
+	usable, total := 0, 0
+	for _, a := range snap.Accounts {
+		for _, d := range a.Deployments {
+			total++
+			if d.Usable {
+				usable++
+			}
 		}
 	}
-	message := fmt.Sprintf("%d Deployments gefunden, %d davon für Chat geeignet.", len(snap.Deployments), usable)
-	if len(snap.Deployments) == 0 {
-		message = "In der Ressource gibt es noch keine Deployments."
+	message := fmt.Sprintf("%d Deployments in %d Konten gefunden, %d davon für Chat geeignet.", total, len(snap.Accounts), usable)
+	if total == 0 {
+		message = "In den Konten gibt es noch keine Deployments."
+	}
+	if len(snap.Warnings) > 0 {
+		message += " Hinweise siehe unten."
 	}
 	writeJSON(w, 200, map[string]any{"ok": true, "message": message, "ai": s.viewAI(cur)})
 }

@@ -87,7 +87,8 @@
       <a class="back-link" href="/">← Alle Einträge</a>
       <div class="page-heading"><div><p id="detail-type" class="eyebrow"></p><h1 id="detail-title"></h1><p id="detail-meta" class="muted"></p></div><div class="heading-actions"><div id="detail-group" class="pills" hidden></div><button id="edit-entry" class="secondary" type="button">Bearbeiten</button><button id="delete-entry" class="danger secondary" type="button">Eintrag löschen</button></div></div>
       <div id="detail-content" class="card content-card">
-        <div id="copy-toolbar" class="editor-toolbar"><button id="copy-source" class="primary" type="button">Quelltext kopieren</button><button id="copy-formatted" type="button" class="secondary">Darstellung kopieren</button><button id="copy-plain" type="button" class="secondary">Nur Text kopieren</button><a id="raw-link" class="button secondary">Rohtext</a><a id="download-link" class="button secondary" download>Herunterladen</a></div>
+        <div id="copy-toolbar" class="editor-toolbar"><button id="copy-source" class="primary" type="button">Quelltext kopieren</button><button id="copy-formatted" type="button" class="secondary">Darstellung kopieren</button><button id="copy-plain" type="button" class="secondary">Nur Text kopieren</button><button id="copy-teams" type="button" class="secondary">Für Teams kopieren</button><button id="copy-image" type="button" class="secondary">Als Bild kopieren</button><a id="raw-link" class="button secondary">Rohtext</a><a id="download-link" class="button secondary" download>Herunterladen</a></div>
+        <div id="image-parts" class="image-parts" hidden><span id="image-parts-label" class="muted"></span><div id="image-part-buttons" class="part-pills" role="group" aria-labelledby="image-parts-label"></div></div>
         <div id="rendered" class="rendered"></div>
         <details id="source-details"><summary>Quelltext anzeigen</summary><pre id="source-preview"></pre></details>
       </div>
@@ -111,6 +112,7 @@
         </div>
         <div id="ai-foundry" hidden>
           <p id="foundry-error" class="privacy-note foundry-error" role="alert" hidden></p>
+          <div id="foundry-warnings" class="privacy-note foundry-warning" role="status" hidden></div>
           <div class="settings-grid">
             <div class="wide"><label for="foundry-resource">Azure-Ressource</label><input id="foundry-resource" class="locked" readonly aria-describedby="foundry-resource-help"><span id="foundry-resource-help" class="field-help">Über die Umgebungsvariable AZURE_RESOURCE_ID festgelegt und hier nicht änderbar. Anmeldung per Service Principal (AZURE_TENANT_ID, AZURE_CLIENT_ID, AZURE_CLIENT_SECRET).</span></div>
             <div class="wide"><label for="foundry-endpoint">Endpunkt</label><input id="foundry-endpoint" class="locked" readonly aria-describedby="foundry-endpoint-help"><span id="foundry-endpoint-help" class="field-help"></span></div>

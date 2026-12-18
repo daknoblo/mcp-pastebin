@@ -71,11 +71,26 @@ model servers) are allowed, but link-local, unspecified and multicast targets
 (e.g. cloud metadata at 169.254.169.254) are refused at connect time.
 With `AZURE_RESOURCE_ID` set (Foundry mode, `internal/foundry`) the connection comes from
 the environment instead: a client-credentials token per scope (ARM, Cognitive Services; cached
-until shortly before expiry) authorizes the ARM metadata calls (endpoint, paginated deployments)
-and the chat request. Only the on/off switch and the chosen deployment are stored (next to the
-untouched manual fields). A pinned `AZURE_ENDPOINT` must match the endpoints the resource reports,
-and the token is never sent to hosts other than ARM and that endpoint; error texts are derived
-from status codes only, never from remote bodies.
+until shortly before expiry) authorizes the ARM metadata calls and the chat request.
+`AZURE_RESOURCE_ID` anchors one account; like ai-ui, discovery also lists all OpenAI/AIServices
+accounts of its resource group (ARM “Accounts – List By Resource Group”, needs Reader on the
+group; other kinds are skipped) and reads endpoint and paginated deployments of each account
+(`internal/foundry/group.go`: at most 4 in parallel, per-request and overall time limits, retries
+for transient errors, pagination only within the same listing path on the ARM host). A refused
+group listing or a failing account never aborts: the anchor and the last good data stay and a
+warning is shown. A deployment is identified by account + name; the selection (on/off, account,
+deployment) is stored next to the untouched manual fields, and a legacy selection without account
+is bound to the anchor or to the unique account holding the name. The chat request goes to the
+endpoint of the account that holds the deployment (`Client.Resolve`). A pinned `AZURE_ENDPOINT`
+applies to the anchor account only and must match the endpoints it reports. The inference token
+is only issued for endpoints ARM reported for an account of the group (`Client.Authorize`) and
+never sent to other hosts; error texts are derived from status codes only, never from remote bodies.
+Which deployments are selectable is decided like in ai-ui by an explicit model profile
+table (`modelProfiles`, `internal/foundry/catalog.go`; ARM capabilities are only a hint
+because new models omit them). New models must be added to that table. GPT-6.x, GPT-5.5
+and GPT-5.6 models (`foundry.UsesResponses`) are called via the Responses API
+(`/openai/v1/responses`, lowest reasoning effort, no temperature), all others via Chat
+Completions; the model behind the saved deployment is looked up in the discovery snapshot (after a restart only its account is read).
 A request sends a system prompt plus at most the first 4,000 characters of the
 content, has a 10-second timeout and at most two run concurrently. Content is
 never logged. When no endpoint is configured, it is busy, times out or fails, a

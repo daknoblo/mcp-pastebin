@@ -1,6 +1,10 @@
 import DOMPurify from "dompurify";
 import { availableLanguages, createEditor, languageForFile } from "./editor.js";
 import { detect } from "./detect.js";
+import { relativeDate } from "./date-model.js";
+import { MAX_PART_PX, MAX_PARTS, imageFileName } from "./image-model.js";
+import { createImageSession } from "./image-render.js";
+import { buildTeamsParts, TEAMS_PART_LIMIT } from "./teams-model.js";
 import { MIN_TYPED_LENGTH, significantlyChanged, snippet } from "./title-model.js";
 
 const $ = id => document.getElementById(id);
@@ -42,6 +46,9 @@ function bytes(n) {
 function date(value) {
   return new Date(value).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" });
 }
+function refreshRelativeDates() {
+  for (const node of document.querySelectorAll("time.entry-created")) node.textContent = relativeDate(node.dateTime);
+}
 function element(tag, className = "", text = "") {
   const node = document.createElement(tag);
   node.className = className;
@@ -62,6 +69,7 @@ async function api(path, options = {}) {
   return response.status === 204 ? null : response.json();
 }
 function show(view) {
+  resetParts();
   for (const name of ["list", "new", "detail", "settings"]) $(`${name}-view`).hidden = name !== view;
   if (view === "settings") $("nav-settings").setAttribute("aria-current", "page");
   else $("nav-settings").removeAttribute("aria-current");
@@ -190,15 +198,15 @@ async function loadList() {
     link.href = `/entry/${entry.id}`;
     const pending = entry.files.filter(f => !f.complete).length;
     const groupName = !group && entry.group_id ? groups.find(g => g.id === entry.group_id)?.name : "";
-    info.append(link, element("div", "entry-meta", `${typeNames[entry.type]}${groupName ? ` · Gruppe: ${groupName}` : ""} · ${date(entry.created)} · ${entry.expires ? `Läuft ab: ${date(entry.expires)}` : "Kein Ablaufdatum"}${pending ? ` · ${pending} Upload(s) unvollständig` : ""}`));
-    const remove = element("button", "delete secondary danger", "Löschen");
-    remove.type = "button";
-    remove.addEventListener("click", task(async () => {
-      if (!confirm("Diesen Eintrag einschließlich aller Dateien unwiderruflich löschen?")) return;
-      await api(`/api/entries/${entry.id}`, { method: "DELETE" });
-      await loadList();
-    }));
-    row.append(check, element("div", "type-icon", typeIcons[entry.type]), info, element("span", "entry-size", bytes(entry.size)), remove);
+    info.append(link, element("div", "entry-meta", `${typeNames[entry.type]}${groupName ? ` · Gruppe: ${groupName}` : ""} · ${entry.expires ? `Läuft ab: ${date(entry.expires)}` : "Kein Ablaufdatum"}${pending ? ` · ${pending} Upload(s) unvollständig` : ""}`));
+    const side = element("div", "entry-side");
+    const created = element("time", "entry-created");
+    created.dateTime = entry.created;
+    created.title = date(entry.created);
+    created.setAttribute("aria-label", `Erstellt am ${created.title}`);
+    created.textContent = relativeDate(entry.created);
+    side.append(created, element("span", "entry-size", bytes(entry.size)));
+    row.append(check, element("div", "type-icon", typeIcons[entry.type]), info, side);
     $("entries").append(row);
   }
   updateSelected();
@@ -532,6 +540,8 @@ async function loadEntry(id) {
   $("copy-source").textContent = entry.type === "text" ? "Text kopieren" : "Quelltext kopieren";
   $("copy-formatted").hidden = !["markdown", "rich"].includes(entry.type);
   $("copy-plain").hidden = entry.type !== "rich";
+  $("copy-image").hidden = entry.type === "files" || !entry.content;
+  $("copy-teams").hidden = entry.type === "files" || !entry.content;
   $("source-details").hidden = entry.type !== "markdown";
   $("source-preview").textContent = entry.content;
   $("raw-link").href = `/raw/${entry.id}`;
@@ -649,6 +659,164 @@ async function copyFormatted() {
   notice("Formatierter Inhalt und Klartext wurden kopiert.");
 }
 
+// Numbered buttons below the copy bar: one per part of an image or Teams copy that was split. Only one
+// kind of parts is shown at a time; they stay until the next copy, another entry or a reload.
+function resetParts() {
+  imageState?.session.cancel();
+  imageState = null;
+  teamsState = null;
+  $("image-parts").hidden = true;
+  $("image-part-buttons").replaceChildren();
+}
+function showParts(label, count, ariaLabel) {
+  $("image-parts-label").textContent = label;
+  $("image-part-buttons").replaceChildren(...Array.from({ length: count }, (_, index) => {
+    const button = element("button", "part-pill", String(index + 1));
+    button.type = "button";
+    button.dataset.index = String(index);
+    button.setAttribute("aria-label", ariaLabel(index + 1));
+    return button;
+  }));
+  $("image-parts").hidden = false;
+}
+function markPart(index) {
+  const button = $("image-part-buttons").children[index];
+  button?.classList.add("copied");
+  button?.setAttribute("title", "Bereits kopiert");
+}
+
+// "Als Bild kopieren": the content is rendered once into PNG parts of at most MAX_PART_PX px (Teams
+// cuts taller images). Several parts get numbered buttons; the parts stay cached until the next copy,
+// another entry or a reload.
+let imageState = null;
+let teamsState = null;
+function downloadImage(blob, title, index, count) {
+  const link = element("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = imageFileName(title, index, count);
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+  return link.download;
+}
+// Starts the clipboard write synchronously (Safari needs it inside the click handler) with the PNG
+// still being rendered; resolves to the error if the browser refuses images.
+async function writeImage(blob) {
+  if (!navigator.clipboard?.write || !window.ClipboardItem) return new Error("unsupported");
+  try {
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+    return null;
+  } catch (error) {
+    return error;
+  }
+}
+function showImageParts(state) {
+  showParts(`In ${state.count} Bilder aufgeteilt (je höchstens ${MAX_PART_PX.toLocaleString("de-DE")} px hoch). Nummer anklicken, um den Teil zu kopieren:`, state.count, number => `Bild ${number} von ${state.count} kopieren`);
+}
+async function warmImageParts(state) {
+  for (let index = 1; index < state.count && !state.session.cancelled; index++) {
+    try {
+      await state.session.blob(index);
+    } catch {
+      return;
+    }
+  }
+}
+async function copyImage() {
+  const button = $("copy-image");
+  const entry = currentEntry;
+  resetParts();
+  const session = createImageSession($("rendered"), getComputedStyle($("detail-content")).backgroundColor);
+  button.disabled = true;
+  try {
+    notice("Bild wird erstellt …");
+    const first = session.blob(0);
+    first.catch(() => {});
+    const copyError = await writeImage(first);
+    const blob = await first;
+    const { count, truncated } = await session.plan();
+    if (session.cancelled) return;
+    const cut = truncated ? ` Der Inhalt ist selbst für ${MAX_PARTS} Bilder zu lang und wurde danach abgeschnitten. Den vollständigen Text liefert „Quelltext kopieren“.` : "";
+    const state = imageState = { session, entry, count };
+    if (count > 1) showImageParts(state);
+    if (!copyError) {
+      markPart(0);
+      notice(count > 1
+        ? `Bild 1 von ${count} kopiert. Der Inhalt ist für ein einzelnes Bild zu hoch (Teams schneidet Bilder über 10.000 px ab) und wurde in ${count} Bilder aufgeteilt; die Nummern unter dem Knopf kopieren die weiteren Teile.${cut}`
+        : "Bild kopiert.");
+    } else {
+      const name = downloadImage(blob, entry.title, 1, count);
+      markPart(0);
+      notice(`Die Zwischenablage nimmt hier keine Bilder an. ${count > 1 ? `Bild 1 von ${count} wurde als „${name}“ heruntergeladen; die weiteren Teile laden die Nummern herunter.` : `Das Bild wurde als „${name}“ heruntergeladen.`}${cut}`);
+    }
+    warmImageParts(state);
+  } finally {
+    button.disabled = false;
+  }
+}
+async function copyPart(event) {
+  const button = event.target.closest("button[data-index]");
+  if (!button) return;
+  if (teamsState) return copyTeamsPart(teamsState, Number(button.dataset.index));
+  const state = imageState;
+  if (!state) return;
+  const index = Number(button.dataset.index);
+  const label = `Bild ${index + 1} von ${state.count}`;
+  try {
+    if (!state.session.ready(index)) notice(`${label} wird erstellt …`);
+    const blob = state.session.blob(index);
+    blob.catch(() => {});
+    const copyError = await writeImage(blob);
+    const data = await blob;
+    if (state !== imageState) return;
+    markPart(index);
+    if (!copyError) notice(`${label} kopiert.`);
+    else notice(`Die Zwischenablage nimmt hier keine Bilder an. ${label} wurde als „${downloadImage(data, state.entry.title, index + 1, state.count)}“ heruntergeladen.`);
+  } catch (error) {
+    if (state === imageState) throw error;
+  }
+}
+
+// "Für Teams kopieren": the entry becomes the small HTML subset Teams keeps when pasting (text/html)
+// plus plain text. Entries above one Teams message are cut into parts with numbered buttons. The
+// clipboard write starts synchronously inside the click handler (Safari).
+function writeTeams(part) {
+  if (!navigator.clipboard?.write || !window.ClipboardItem) {
+    return Promise.reject(new Error("Dieser Browser unterstützt keine formatierte Zwischenablage. Bitte HTTPS und einen aktuellen Browser verwenden."));
+  }
+  return navigator.clipboard.write([new ClipboardItem({
+    "text/html": new Blob([part.html], { type: "text/html" }),
+    "text/plain": new Blob([part.plain], { type: "text/plain" }),
+  })]).catch(error => {
+    throw new Error(`Die Zwischenablage hat den Inhalt für Teams nicht angenommen${error?.message ? ` (${error.message})` : ""}. Bitte noch einmal klicken; die Seite muss dafür im Vordergrund sein.`);
+  });
+}
+const NO_HIGHLIGHT = "Teams übernimmt beim Einfügen keine Syntax-Hervorhebung; dafür gibt es „Als Bild kopieren“.";
+async function copyTeams() {
+  const entry = currentEntry;
+  resetParts();
+  const { parts, hasCode } = buildTeamsParts(entry);
+  const written = writeTeams(parts[0]);
+  const hint = hasCode ? ` ${NO_HIGHLIGHT}` : "";
+  await written;
+  if (entry !== currentEntry) return;
+  if (parts.length === 1) {
+    notice(`Für Teams kopiert.${hint}`);
+    return;
+  }
+  teamsState = { parts };
+  showParts(`In ${parts.length} Teile aufgeteilt (je höchstens ${Math.round(TEAMS_PART_LIMIT / 1024)} KB, so viel passt in eine Teams-Nachricht). Nummer anklicken, um den Teil zu kopieren:`, parts.length, number => `Teil ${number} von ${parts.length} kopieren`);
+  markPart(0);
+  notice(`Teil 1 von ${parts.length} für Teams kopiert. Der Inhalt passt nicht in eine Teams-Nachricht und wurde in ${parts.length} Teile aufgeteilt; die Nummern unter dem Knopf kopieren die weiteren Teile, jeden Teil bitte als eigene Nachricht senden.${hint}`);
+}
+async function copyTeamsPart(state, index) {
+  await writeTeams(state.parts[index]);
+  if (state !== teamsState) return;
+  markPart(index);
+  notice(`Teil ${index + 1} von ${state.parts.length} kopiert.`);
+}
+
 function titleContent() {
   const kind = effectiveFormat();
   if (kind === "files") return "";
@@ -752,29 +920,54 @@ function renderFoundry(foundry) {
   $("foundry-error").textContent = foundry.error || "";
   $("foundry-error").hidden = !foundry.error;
   $("foundry-refresh").disabled = $("ai-test").disabled = Boolean(foundry.error);
-  renderFoundryOptions(foundry, foundry.deployment);
+  renderFoundryOptions(foundry, foundry.deployment ? deploymentKey(foundry.account, foundry.deployment) : "");
 }
-// Rebuilds endpoint and deployment choice; "keep" is the deployment to select (if it exists).
+// Deployments are identified by account and name; the same name can exist in several accounts.
+const deploymentKey = (account, name) => `${account}/${name}`;
+let foundryEndpoints = new Map();
+function showFoundryEndpoint() {
+  $("foundry-endpoint").value = foundryEndpoints.get($("foundry-deployment").value) || "";
+}
+// Rebuilds endpoint and deployment choice; "keep" is the key of the deployment to select (if it exists).
 function renderFoundryOptions(foundry, keep) {
-  $("foundry-endpoint").value = foundry.endpoint;
   $("foundry-endpoint").placeholder = "Wird mit „Deployments aktualisieren“ aus Azure ermittelt";
   $("foundry-endpoint-help").textContent = foundry.endpoint_pinned
-    ? "Über die Umgebungsvariable AZURE_ENDPOINT festgelegt und hier nicht änderbar."
-    : "Aus den Metadaten der Azure-Ressource ermittelt (nur lesend). Mit AZURE_ENDPOINT lässt er sich festlegen.";
+    ? "Endpunkt des Kontos, in dem das gewählte Deployment liegt. Für das Konto aus AZURE_RESOURCE_ID über AZURE_ENDPOINT festgelegt."
+    : "Endpunkt des Kontos, in dem das gewählte Deployment liegt (aus den Azure-Metadaten, nur lesend). Mit AZURE_ENDPOINT lässt er sich für das Konto aus AZURE_RESOURCE_ID festlegen.";
+  const accounts = new Map(foundry.accounts.map(account => [account.name, account]));
+  foundryEndpoints = new Map();
+  const warnings = $("foundry-warnings");
+  warnings.replaceChildren(...foundry.warnings.map(text => element("p", "", text)));
+  warnings.hidden = !foundry.warnings.length;
   const select = $("foundry-deployment");
   select.replaceChildren(Object.assign(element("option", "", "– Deployment wählen –"), { value: "" }));
   const known = new Set();
+  // Selectable deployments come first; the others follow greyed out with the reason why.
+  const unavailable = element("optgroup");
+  unavailable.label = "Nicht wählbar";
   for (const deployment of foundry.deployments) {
-    known.add(deployment.name);
-    const label = deployment.usable ? deployment.name : `${deployment.name} (nicht geeignet: ${deployment.reason})`;
-    const option = Object.assign(element("option", "", label), { value: deployment.name, disabled: !deployment.usable });
-    select.append(option);
+    const key = deploymentKey(deployment.account, deployment.name);
+    known.add(key);
+    foundryEndpoints.set(key, accounts.get(deployment.account)?.endpoint || "");
+    if (deployment.usable) {
+      select.append(Object.assign(element("option", "", `${deployment.name} · ${deployment.account}`), { value: key }));
+    } else {
+      const label = `${deployment.name} · ${deployment.account} (${deployment.model || "unbekanntes Modell"}): ${deployment.reason}`;
+      unavailable.append(Object.assign(element("option", "", label), { value: key, disabled: true }));
+    }
   }
-  if (keep && !known.has(keep)) select.append(Object.assign(element("option", "", `${keep} (gespeichert, noch nicht bestätigt)`), { value: keep }));
+  if (unavailable.children.length) select.append(unavailable);
+  if (keep && !known.has(keep)) {
+    const name = keep.slice(keep.indexOf("/") + 1);
+    foundryEndpoints.set(keep, foundry.endpoint);
+    select.append(Object.assign(element("option", "", `${name} (gespeichert, noch nicht bestätigt)`), { value: keep }));
+  }
   select.value = keep || "";
+  showFoundryEndpoint();
+  if (!select.value) $("foundry-endpoint").value = foundry.endpoint;
   $("foundry-deployment-help").textContent = foundry.refreshed_at
-    ? `Zuletzt ermittelt: ${date(foundry.refreshed_at)}. Benötigt die Rolle „Reader“ auf der Ressource.`
-    : "Noch nicht ermittelt. „Deployments aktualisieren“ lädt die Liste aus Azure (Rolle „Reader“ auf der Ressource).";
+    ? `Zuletzt ermittelt: ${date(foundry.refreshed_at)} in ${foundry.accounts.length} Konten. Benötigt die Rolle „Reader“ auf der Ressourcengruppe.`
+    : "Noch nicht ermittelt. „Deployments aktualisieren“ lädt die Liste aus allen Konten der Ressourcengruppe (Rolle „Reader“ auf der Ressourcengruppe).";
 }
 async function refreshDeployments() {
   const keep = $("foundry-deployment").value;
@@ -789,7 +982,11 @@ async function refreshDeployments() {
   }
 }
 function aiBody(extra = {}) {
-  if (aiMode === "foundry") return { enabled: $("ai-enabled").checked, deployment: $("foundry-deployment").value };
+  if (aiMode === "foundry") {
+    const key = $("foundry-deployment").value;
+    const split = key.indexOf("/");
+    return { enabled: $("ai-enabled").checked, account: key.slice(0, Math.max(split, 0)), deployment: key.slice(split + 1) };
+  }
   return {
     enabled: $("ai-enabled").checked, provider: $("ai-provider").value, endpoint: $("ai-endpoint").value,
     model: $("ai-model").value, api_version: $("ai-version").value, api_key: $("ai-key").value, ...extra,
@@ -894,6 +1091,8 @@ async function start() {
   $("rich-editor").addEventListener("drop", event => event.preventDefault());
   bindDropzone("new-dropzone", "new-file-input", queueFiles);
   bindDropzone("detail-dropzone", "detail-file-input", uploadFiles);
+  setInterval(refreshRelativeDates, 60e3);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshRelativeDates(); });
   let debounce;
   $("search").addEventListener("input", () => { clearTimeout(debounce); debounce = setTimeout(() => loadList().catch(handleError), 200); });
   $("sort").addEventListener("change", task(loadList));
@@ -931,6 +1130,7 @@ async function start() {
   }));
   $("ai-provider").addEventListener("change", applyProvider);
   $("foundry-refresh").addEventListener("click", task(refreshDeployments));
+  $("foundry-deployment").addEventListener("change", showFoundryEndpoint);
   document.querySelectorAll(".section-nav a").forEach(link => link.addEventListener("click", event => {
     // Jump within the settings page without re-rendering it (unsaved input stays).
     event.preventDefault();
@@ -976,6 +1176,9 @@ async function start() {
   }));
   $("copy-source").addEventListener("click", task(copySource));
   $("copy-formatted").addEventListener("click", task(copyFormatted));
+  $("copy-image").addEventListener("click", task(copyImage));
+  $("copy-teams").addEventListener("click", task(copyTeams));
+  $("image-part-buttons").addEventListener("click", task(copyPart));
   $("copy-plain").addEventListener("click", task(async () => {
     if (!navigator.clipboard) throw new Error("Die Zwischenablage benötigt HTTPS oder localhost.");
     await navigator.clipboard.writeText($("rendered").innerText);
