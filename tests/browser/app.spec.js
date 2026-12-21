@@ -1181,8 +1181,16 @@ test("list rows show the creation date above the size on the right and have no d
   const created = new Date(entry.created).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" });
   const expiresText = new Date(expires).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" });
   await page.goto("/");
-  await page.locator("#search").fill("Listenzeile-Layout");
   const row = page.locator("#entries .entry-row", { hasText: "Listenzeile-Layout" });
+  await expect(row).toHaveCount(1);
+  // The list reloads after a 200 ms search debounce and replaces every row; measure only the final rows.
+  const reloaded = async action => {
+    const stale = await row.elementHandle();
+    await action();
+    await page.waitForFunction(node => !node.isConnected, stale);
+    await stale.dispose();
+  };
+  await reloaded(() => page.locator("#search").fill("Listenzeile-Layout"));
   await expect(row).toHaveCount(1);
   await expect(row.getByRole("button")).toHaveCount(0);
 
@@ -1202,7 +1210,7 @@ test("list rows show the creation date above the size on the right and have no d
     expect(r.x + r.width).toBeLessThanOrEqual(page.viewportSize().width);
   };
   await check();
-  await page.locator("#sort").selectOption("expires");
+  await reloaded(() => page.locator("#sort").selectOption("expires"));
   await expect(row).toHaveCount(1);
   await check();
   await page.setViewportSize({ width: 375, height: 800 });
