@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/daknoblo/transfer/internal/ai"
-	"github.com/daknoblo/transfer/internal/config"
-	"github.com/daknoblo/transfer/internal/store"
+	"github.com/daknoblo/mcp-pastebin/internal/ai"
+	"github.com/daknoblo/mcp-pastebin/internal/config"
+	"github.com/daknoblo/mcp-pastebin/internal/store"
 )
 
 func testServerAt(t *testing.T, dir string) http.Handler {

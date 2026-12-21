@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/daknoblo/transfer/internal/config"
+	"github.com/daknoblo/mcp-pastebin/internal/config"
 )
 
 var gnow = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)

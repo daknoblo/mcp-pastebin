@@ -15,10 +15,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/daknoblo/transfer/internal/ai"
-	"github.com/daknoblo/transfer/internal/config"
-	"github.com/daknoblo/transfer/internal/foundry"
-	"github.com/daknoblo/transfer/internal/store"
+	"github.com/daknoblo/mcp-pastebin/internal/ai"
+	"github.com/daknoblo/mcp-pastebin/internal/config"
+	"github.com/daknoblo/mcp-pastebin/internal/foundry"
+	"github.com/daknoblo/mcp-pastebin/internal/store"
 )
 
 const (

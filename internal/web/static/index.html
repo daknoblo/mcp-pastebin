@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="csp-nonce" content="{{.Nonce}}">
   <meta name="description" content="Deine private, verschlüsselte Ablage für Text, Quellcode und Dateien.">
-  <title>transfer · Deine private Ablage</title>
+  <title>mcp-pastebin · Deine private Ablage</title>
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/app.css">
   <script src="/static/theme.js"></script>
@@ -13,7 +13,7 @@
 </head>
 <body>
   <header class="masthead">
-    <a class="brand" href="/">transfer<span class="brand-dot" aria-hidden="true">.</span></a>
+    <a class="brand" href="/">mcp-pastebin<span class="brand-dot" aria-hidden="true">.</span></a>
     <span class="private-badge"><span aria-hidden="true">●</span> Privat &amp; verschlüsselt</span>
     <nav aria-label="Hauptnavigation">
       <a href="/" id="nav-list">Alle Einträge</a>
@@ -23,7 +23,7 @@
   </header>
   <main>
     <div id="notice" role="status" aria-live="polite" hidden></div>
-    <noscript><p class="notice error">Für Editor, Uploads und Zwischenablage benötigt Transfer JavaScript.</p></noscript>
+    <noscript><p class="notice error">Für Editor, Uploads und Zwischenablage benötigt mcp-pastebin JavaScript.</p></noscript>
     <section id="list-view">
       <div class="page-heading">
         <div><p class="eyebrow">DEIN PERSÖNLICHER SPEICHER</p><h1>Alles an einem Ort.</h1><p class="muted">Code, Gedanken und Dateien. Sicher auf deinem Server.</p></div>
@@ -100,7 +100,7 @@
       <nav class="section-nav" aria-label="Abschnitte der Einstellungen"><a href="#ki" data-section="ki">KI</a><a href="#gruppen" data-section="gruppen">Gruppen</a></nav>
       <form id="ai-form" class="card settings-card">
         <h2 id="ki">KI-Titelvorschläge</h2>
-        <p class="muted">Beim Einfügen oder Einlesen von Text schlägt Transfer einen Kurztitel vor. Ohne KI wird der Titel lokal aus der ersten sinnvollen Zeile abgeleitet.</p>
+        <p class="muted">Beim Einfügen oder Einlesen von Text schlägt mcp-pastebin einen Kurztitel vor. Ohne KI wird der Titel lokal aus der ersten sinnvollen Zeile abgeleitet.</p>
         <p class="privacy-note"><strong>Datenschutz:</strong> Ist ein Endpunkt aktiv, werden die ersten ca. 4.000 Zeichen des Inhalts zur Titelerzeugung vom Server an diesen Endpunkt gesendet. Der Browser spricht nie direkt mit dem Endpunkt. Inhalte werden nicht protokolliert.</p>
         <label class="check"><input id="ai-enabled" type="checkbox"> KI-Titelvorschläge aktivieren</label>
         <div id="ai-manual" class="settings-grid">
@@ -132,6 +132,6 @@
 
     <section id="upload-panel" class="card upload-panel" aria-live="polite" hidden><div><strong id="upload-title">Datei wird hochgeladen …</strong><button id="pause-upload" class="secondary" type="button">Pausieren</button></div><progress id="upload-progress" max="100" value="0">0 %</progress><p id="upload-status" class="muted"></p></section>
   </main>
-  <footer><span>transfer {{.Version}}</span><span>Dein Server. Deine Daten. Dein Schlüssel.</span></footer>
+  <footer><span>mcp-pastebin {{.Version}}</span><span>Dein Server. Deine Daten. Dein Schlüssel.</span></footer>
 </body>
 </html>

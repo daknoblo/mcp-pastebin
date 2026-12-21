@@ -1,4 +1,4 @@
-// Package foundry lets transfer call Azure AI Foundry / Azure OpenAI accounts
+// Package foundry lets mcp-pastebin call Azure AI Foundry / Azure OpenAI accounts
 // with a service principal, the same way ai-ui and forecast-tool do: a
 // client-credentials token (no SDK, no CLI) authorizes both the Azure Resource
 // Manager (ARM) metadata calls that discover endpoints and deployments and the

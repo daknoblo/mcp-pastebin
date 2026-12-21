@@ -11,6 +11,77 @@ func cleanEnv(t *testing.T) {
 	t.Helper()
 	for _, k := range []string{"ADDR", "DATA_DIR", "PASSPHRASE", "PASSPHRASE_FILE", "MAX_FILE_SIZE", "CLEANUP_INTERVAL", "UPLOAD_TIMEOUT", "MCP_TOKEN", "MCP_TOKEN_FILE", "MCP_ADDR", "MCP_MAX_BYTES", "MCP_MAX_BODY_BYTES", "MCP_READONLY", "MCP_RATE_LIMIT", "MCP_HOSTS"} {
 		t.Setenv("TRANSFER_"+k, "")
+		t.Setenv("PASTER_"+k, "")
+		t.Setenv("MCP_PASTEBIN_"+k, "")
+	}
+}
+
+// The older tests below use the legacy TRANSFER_ names on purpose: existing
+// installations must keep working without any reconfiguration.
+func TestPrefixPriorityAndLegacyFallback(t *testing.T) {
+	cleanEnv(t)
+	t.Setenv("MCP_PASTEBIN_PASSPHRASE", "neu")
+	t.Setenv("MCP_PASTEBIN_ADDR", "127.0.0.1:9000")
+	t.Setenv("PASTER_ADDR", "127.0.0.1:9500")
+	t.Setenv("TRANSFER_ADDR", "127.0.0.1:9999")
+	t.Setenv("PASTER_MAX_FILE_SIZE", "2048")
+	t.Setenv("TRANSFER_MAX_FILE_SIZE", "4096")
+	t.Setenv("TRANSFER_DATA_DIR", "/legacy")
+	t.Setenv("MCP_PASTEBIN_MCP_READONLY", "bogus")
+	c, err := Load()
+	if err == nil || !strings.Contains(err.Error(), "MCP_PASTEBIN_MCP_READONLY") {
+		t.Fatalf("error must name the variable in use: %v", err)
+	}
+	t.Setenv("MCP_PASTEBIN_MCP_READONLY", "1")
+	c, err = Load()
+	if err != nil || c.Passphrase != "neu" || c.Addr != "127.0.0.1:9000" || c.DataDir != "/legacy" || c.MaxFileSize != 2048 || !c.MCPReadOnly {
+		t.Fatalf("MCP_PASTEBIN_ must win, then PASTER_, then TRANSFER_: %#v, %v", c, err)
+	}
+	used, shadowed := LegacyEnv()
+	if strings.Join(used, ",") != "TRANSFER_DATA_DIR,PASTER_MAX_FILE_SIZE" || strings.Join(shadowed, ",") != "PASTER_ADDR,TRANSFER_ADDR,TRANSFER_MAX_FILE_SIZE" {
+		t.Fatalf("legacy report: used %v, shadowed %v", used, shadowed)
+	}
+	if strings.Join(c.MCPHosts, ",") != "mcp-pastebin,paster,transfer,localhost,127.0.0.1,::1" {
+		t.Fatalf("all service names must stay allowed: %v", c.MCPHosts)
+	}
+}
+
+func TestConflictingSecretsRefuseStartWithoutLeakingThem(t *testing.T) {
+	cleanEnv(t)
+	token := strings.Repeat("a", 32)
+	for _, prefix := range []string{"MCP_PASTEBIN_", "PASTER_", "TRANSFER_"} {
+		t.Setenv(prefix+"PASSPHRASE", "same-pass-123")
+		t.Setenv(prefix+"MCP_TOKEN", token)
+	}
+	if c, err := Load(); err != nil || c.Passphrase != "same-pass-123" || c.MCPToken != token {
+		t.Fatalf("identical values must be accepted: %v", err)
+	}
+	other := strings.Repeat("b", 32)
+	for _, prefix := range []string{"PASTER_", "TRANSFER_"} {
+		for name, value := range map[string]string{prefix + "PASSPHRASE": "anders-geheim", prefix + "MCP_TOKEN": other} {
+			good := map[string]string{prefix + "PASSPHRASE": "same-pass-123", prefix + "MCP_TOKEN": token}[name]
+			t.Setenv(name, value)
+			_, err := Load()
+			if err == nil || !strings.Contains(err.Error(), "unterschiedliche Werte") || strings.Contains(err.Error(), value) ||
+				strings.Contains(err.Error(), "same-pass-123") || strings.Contains(err.Error(), token) {
+				t.Fatalf("%s: conflict must refuse start without printing secrets: %v", name, err)
+			}
+			t.Setenv(name, good)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "secret")
+	if err := os.WriteFile(path, []byte("datei-geheimnis\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MCP_PASTEBIN_PASSPHRASE", "")
+	t.Setenv("MCP_PASTEBIN_PASSPHRASE_FILE", path)
+	if _, err := Load(); err == nil {
+		t.Fatal("file value differing from the legacy variables accepted")
+	}
+	t.Setenv("PASTER_PASSPHRASE", "datei-geheimnis")
+	t.Setenv("TRANSFER_PASSPHRASE", "datei-geheimnis")
+	if c, err := Load(); err != nil || c.Passphrase != "datei-geheimnis" {
+		t.Fatalf("equal file and legacy values: %v", err)
 	}
 }
 
@@ -131,7 +202,7 @@ func TestMCPBodyLimitMustFitTheTextLimit(t *testing.T) {
 	cleanEnv(t)
 	t.Setenv("TRANSFER_PASSPHRASE", "x")
 	t.Setenv("TRANSFER_MCP_MAX_BYTES", "16777216")
-	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "TRANSFER_MCP_MAX_BODY_BYTES") {
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "MCP_MAX_BODY_BYTES") {
 		t.Fatalf("16 MiB text with the 8 MiB default body limit: %v", err)
 	}
 	t.Setenv("TRANSFER_MCP_MAX_BODY_BYTES", "16777216")

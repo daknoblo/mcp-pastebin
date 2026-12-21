@@ -16,11 +16,11 @@ import (
 	"time"
 	_ "time/tzdata"
 
-	"github.com/daknoblo/transfer/internal/config"
-	"github.com/daknoblo/transfer/internal/mcpserver"
-	"github.com/daknoblo/transfer/internal/store"
-	"github.com/daknoblo/transfer/internal/version"
-	"github.com/daknoblo/transfer/internal/web"
+	"github.com/daknoblo/mcp-pastebin/internal/config"
+	"github.com/daknoblo/mcp-pastebin/internal/mcpserver"
+	"github.com/daknoblo/mcp-pastebin/internal/store"
+	"github.com/daknoblo/mcp-pastebin/internal/version"
+	"github.com/daknoblo/mcp-pastebin/internal/web"
 )
 
 func main() {
@@ -28,7 +28,7 @@ func main() {
 	showVersion := flag.Bool("version", false, "Version anzeigen")
 	flag.Parse()
 	if *showVersion {
-		fmt.Printf("transfer %s (%s, %s)\n", version.Version, version.Commit, version.Date)
+		fmt.Printf("mcp-pastebin %s (%s, %s)\n", version.Version, version.Commit, version.Date)
 		return
 	}
 	if *healthcheck {
@@ -40,7 +40,7 @@ func main() {
 	}
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	if err := run(log); err != nil {
-		log.Error("Transfer konnte nicht ausgeführt werden", "error", err)
+		log.Error("mcp-pastebin konnte nicht ausgeführt werden", "error", err)
 		os.Exit(1)
 	}
 }
@@ -88,7 +88,7 @@ func run(log *slog.Logger) (result error) {
 		if err := s.Close(); err != nil {
 			result = errors.Join(result, fmt.Errorf("Datenbank schließen: %w", err))
 		} else {
-			log.Info("Transfer beendet")
+			log.Info("mcp-pastebin beendet")
 		}
 	}()
 	if err := s.Expire(time.Now()); err != nil {
@@ -102,6 +102,13 @@ func run(log *slog.Logger) (result error) {
 	}
 	for _, name := range config.ObsoleteEnv() {
 		log.Warn("Einstellung wird ignoriert, die Funktion wurde entfernt", "name", name)
+	}
+	used, shadowed := config.LegacyEnv()
+	for _, name := range used {
+		log.Warn("Bisherige PASTER_/TRANSFER_-Einstellung wird weiter unterstützt; bitte auf MCP_PASTEBIN_ umstellen", "name", name)
+	}
+	for _, name := range shadowed {
+		log.Warn("PASTER_/TRANSFER_-Einstellung wird ignoriert, weil eine Variante mit höherer Priorität gesetzt ist", "name", name)
 	}
 	webConfig := cfg
 	webConfig.MCPToken = ""
@@ -152,7 +159,7 @@ func run(log *slog.Logger) (result error) {
 		// Close only interrupts sockets; handlers must finish before SQLite closes.
 		admission.requests.Wait()
 	}()
-	log.Info("Transfer gestartet", "version", version.Version, "addr", cfg.Addr)
+	log.Info("mcp-pastebin gestartet", "version", version.Version, "addr", cfg.Addr)
 	if cfg.MCPEnabled {
 		log.Info("MCP aktiv", "addr", cfg.MCPAddr, "path", "/mcp", "readonly", cfg.MCPReadOnly)
 	}
@@ -173,10 +180,7 @@ func run(log *slog.Logger) (result error) {
 }
 
 func checkHealth() error {
-	addr := os.Getenv("TRANSFER_ADDR")
-	if addr == "" {
-		addr = ":8080"
-	}
+	addr := config.ListenAddr()
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
 		return err

@@ -1,6 +1,6 @@
 import { defineConfig } from "@playwright/test";
 
-const port = process.env.TRANSFER_TEST_PORT || "18764";
+const port = process.env.MCP_PASTEBIN_TEST_PORT || "18764";
 const baseURL = `http://127.0.0.1:${port}`;
 
 export default defineConfig({
@@ -11,7 +11,7 @@ export default defineConfig({
   webServer: {
     command: "node scripts/e2e-server.mjs",
     url: `${baseURL}/healthz`,
-    env: { TRANSFER_TEST_PORT: port },
+    env: { MCP_PASTEBIN_TEST_PORT: port },
     reuseExistingServer: false,
     timeout: 30000,
   },

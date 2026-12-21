@@ -56,7 +56,7 @@ function element(tag, className = "", text = "") {
   return node;
 }
 async function api(path, options = {}) {
-  const headers = { "X-Transfer-Request": "1", ...options.headers };
+  const headers = { "X-Mcp-Pastebin-Request": "1", ...options.headers };
   if (options.body && typeof options.body !== "string") {
     options.body = JSON.stringify(options.body);
     headers["Content-Type"] = "application/json";
@@ -581,7 +581,7 @@ function sendChunk(entryID, file, blob) {
     const xhr = new XMLHttpRequest();
     activeXHR = xhr;
     xhr.open("PUT", `/api/entries/${entryID}/files/${file.id}`);
-    xhr.setRequestHeader("X-Transfer-Request", "1");
+    xhr.setRequestHeader("X-Mcp-Pastebin-Request", "1");
     xhr.setRequestHeader("Content-Type", "application/octet-stream");
     xhr.setRequestHeader("Upload-Offset", String(file.offset));
     xhr.upload.onprogress = event => {
@@ -885,7 +885,7 @@ async function moveEntries(ids, group) {
 }
 
 const providerHints = {
-  openai: { endpoint: "https://api.openai.com/v1", help: "Basis-URL einer OpenAI-kompatiblen API (…/v1); Transfer ergänzt /chat/completions.", model: "z. B. gpt-4o-mini" },
+  openai: { endpoint: "https://api.openai.com/v1", help: "Basis-URL einer OpenAI-kompatiblen API (…/v1); mcp-pastebin ergänzt /chat/completions.", model: "z. B. gpt-4o-mini" },
   azure: { endpoint: "https://NAME.openai.azure.com", help: "Ressourcen-URL deiner Azure-OpenAI-Ressource.", model: "Name des Deployments" },
   foundry: { endpoint: "https://NAME.services.ai.azure.com/openai/v1", help: "Foundry-Ressource, z. B. …/openai/v1.", model: "Name des Deployments" },
 };

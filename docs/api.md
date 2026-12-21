@@ -2,7 +2,7 @@
 
 Every endpoint is private behind your external access boundary. There is no
 application authentication or sharing token. JSON/text responses use no-store.
-All mutation requests need `X-Transfer-Request: 1`; browser requests must also
+All mutation requests need `X-Mcp-Pastebin-Request: 1` (the former `X-Paster-Request: 1` and `X-Transfer-Request: 1` are still accepted); browser requests must also
 be same-origin. JSON bodies need `Content-Type: application/json`.
 Errors are JSON `{"error":"German message"}` with an appropriate non-2xx status.
 

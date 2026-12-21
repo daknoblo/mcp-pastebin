@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/daknoblo/transfer/internal/store"
+	"github.com/daknoblo/mcp-pastebin/internal/store"
 )
 
 func (s *Server) groupList() map[string]any {

@@ -1,4 +1,4 @@
-module github.com/daknoblo/transfer
+module github.com/daknoblo/mcp-pastebin
 
 go 1.27.5
 

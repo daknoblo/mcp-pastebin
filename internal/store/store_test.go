@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/daknoblo/transfer/internal/config"
+	"github.com/daknoblo/mcp-pastebin/internal/config"
 )
 
 func testStore(t *testing.T) (*Store, string) {
