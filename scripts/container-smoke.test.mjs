@@ -103,7 +103,7 @@ test("Compose has one service and requires the environment passphrase", async ()
   });
   const compose = JSON.parse(stdout);
   assert.deepEqual(Object.keys(compose.services), ["paster"]);
-  assert.equal(compose.services.paster.image, "ghcr.io/daknoblo/paster:dev");
+  assert.equal(compose.services.paster.image, "ghcr.io/daknoblo/paster:latest");
   assert.equal(compose.services.paster.container_name, "paster");
   // MCP stays off until the owner puts a token into .env; its port is never published.
   assert.deepEqual(compose.services.paster.environment, {

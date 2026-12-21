@@ -189,13 +189,13 @@ directory: stop the old container before starting the new one, and never run bot
 2. `docker compose down` in the **old** deployment directory (the old container is
    named `transfer`; a renamed service would otherwise leave it running).
 3. Replace `compose.yml` with the new `deploy/docker-compose.example.yml` (service and
-   container `paster`, image `ghcr.io/daknoblo/paster:dev` for the dev phase; stable
-   stays `ghcr.io/daknoblo/transfer:latest` until released), keeping `./appdata:/appdata`,
+   container `paster`, image `ghcr.io/daknoblo/paster:latest`; pin a tag or digest for production),
+   keeping `./appdata:/appdata`,
    `127.0.0.1:8101:8080`, the network `docker_global` and your `.env`. The example reads
    `PASTER_PASSPHRASE` and falls back to an old `TRANSFER_PASSPHRASE` (likewise the MCP token),
    so `.env` needs no edit.
    *Smallest alternative:* keep your old `compose.yml` and only change its `image:` to
-   `ghcr.io/daknoblo/paster:dev`; service/container stay `transfer`.
+   `ghcr.io/daknoblo/paster:latest`; service/container stay `transfer`.
 4. `docker compose config --quiet && docker compose up -d && docker compose logs --tail=20`.
    Expect `Paster gestartet`; legacy names appear as warnings.
 5. Check the entries list, an existing text entry, an edit, and a file download.
@@ -218,7 +218,7 @@ duplicate tools. Both `Host` names are accepted by default; a custom
 ### Roll back
 
 `docker compose down`, restore the previous `compose.yml` and image
-(`ghcr.io/daknoblo/transfer:<tag>` or `:latest`), `docker compose up -d`. Data written
+(`ghcr.io/daknoblo/transfer:<tag>` or `:latest`; the old package is kept, but no longer updated), `docker compose up -d`. Data written
 after the switch (new entries, edits, uploads) is readable and editable by the old
 build, because the on-disk format did not change; verified with a build from before the
 rename. Keep `TRANSFER_*` values in `.env` while you may still roll back; the old build

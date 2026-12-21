@@ -1,7 +1,6 @@
 services:
   paster:
-    # Dev-Build; der Stable-Stand bleibt bis zur Freigabe ghcr.io/daknoblo/transfer:latest.
-    image: ghcr.io/daknoblo/paster:dev
+    image: ghcr.io/daknoblo/paster:latest
     container_name: paster
     restart: unless-stopped
     ports:

@@ -1,8 +1,8 @@
 # paster
 
-[![CI](https://github.com/daknoblo/transfer/actions/workflows/ci.yml/badge.svg)](https://github.com/daknoblo/transfer/actions/workflows/ci.yml)
-[![CodeQL](https://github.com/daknoblo/transfer/actions/workflows/codeql.yml/badge.svg)](https://github.com/daknoblo/transfer/actions/workflows/codeql.yml)
-[![Go](https://img.shields.io/github/go-mod/go-version/daknoblo/transfer)](go.mod)
+[![CI](https://github.com/daknoblo/paster/actions/workflows/ci.yml/badge.svg)](https://github.com/daknoblo/paster/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/daknoblo/paster/actions/workflows/codeql.yml/badge.svg)](https://github.com/daknoblo/paster/actions/workflows/codeql.yml)
+[![Go](https://img.shields.io/github/go-mod/go-version/daknoblo/paster)](go.mod)
 [![GHCR](https://img.shields.io/badge/ghcr.io-paster-blue?logo=docker)](https://github.com/users/daknoblo/packages/container/package/paster)
 
 **paster** (formerly *transfer*) is a private, self-hosted pastebin and file drop for one person.
@@ -173,11 +173,11 @@ database within Docker's default ten-second stop window. Interrupted uploads
 remain resumable; no `stop_grace_period` override is needed.
 See the [image/app defaults](docs/configuration.md).
 
-Development builds are published from `develop` to `ghcr.io/daknoblo/paster:dev`
-(plus immutable `sha-dev-…` tags). The stable package `ghcr.io/daknoblo/transfer`
-(`latest` from `main`, version tags `X.Y.Z`, `X.Y`, also accepting `vX.Y.Z` Git
-tags, immutable `sha-…` tags) is unchanged until the owner approves the move to
-`paster`. Production should pin a release or digest. Linux amd64 and arm64 are supported.
+Images are published to `ghcr.io/daknoblo/paster`: `latest` from `main`, `dev`
+(plus immutable `sha-dev-…` tags) only from `develop`, version tags `X.Y.Z`, `X.Y`
+(also accepting `vX.Y.Z` Git tags) and immutable `sha-…` tags. The former package
+`ghcr.io/daknoblo/transfer` is no longer updated; its existing images stay available
+for rollback. Production should pin a release or digest. Linux amd64 and arm64 are supported.
 
 See [installation](docs/installation.md) for Cloudflare/origin protection,
 proxy body limits/timeouts, optional passphrase-file permissions, updates and backups.
