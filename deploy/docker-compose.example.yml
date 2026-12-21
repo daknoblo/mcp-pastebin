@@ -1,15 +1,14 @@
 services:
-  paster:
-    # Dev-Build; der Stable-Stand bleibt bis zur Freigabe ghcr.io/daknoblo/transfer:latest.
-    image: ghcr.io/daknoblo/paster:dev
-    container_name: paster
+  mcp-pastebin:
+    image: ghcr.io/daknoblo/mcp-pastebin:latest
+    container_name: mcp-pastebin
     restart: unless-stopped
     ports:
       - 127.0.0.1:8101:8080
     environment:
-      # PASTER_* gewinnt; bisherige TRANSFER_*-Werte aus der .env gelten weiter (ohne Umbenennen).
-      - PASTER_PASSPHRASE=${PASTER_PASSPHRASE:-${TRANSFER_PASSPHRASE:?in .env setzen}}
-      - PASTER_MCP_TOKEN=${PASTER_MCP_TOKEN:-${TRANSFER_MCP_TOKEN:-}}
+      # MCP_PASTEBIN_* gewinnt; bisherige PASTER_*- und TRANSFER_*-Werte aus der .env gelten weiter (ohne Umbenennen).
+      - MCP_PASTEBIN_PASSPHRASE=${MCP_PASTEBIN_PASSPHRASE:-${PASTER_PASSPHRASE:-${TRANSFER_PASSPHRASE:?in .env setzen}}}
+      - MCP_PASTEBIN_MCP_TOKEN=${MCP_PASTEBIN_MCP_TOKEN:-${PASTER_MCP_TOKEN:-${TRANSFER_MCP_TOKEN:-}}}
       - AZURE_RESOURCE_ID=${AZURE_RESOURCE_ID:-}
       - AZURE_TENANT_ID=${AZURE_TENANT_ID:-}
       - AZURE_CLIENT_ID=${AZURE_CLIENT_ID:-}
@@ -19,8 +18,9 @@ services:
       - ./appdata:/appdata
     networks:
       docker_global:
-        # Das Gateway erreicht den Dienst weiter unter dem bisherigen Namen http://transfer:8102/mcp.
+        # Das Gateway erreicht den Dienst weiter unter den bisherigen Namen http://paster:8102/mcp und http://transfer:8102/mcp.
         aliases:
+          - paster
           - transfer
 networks:
   docker_global:

@@ -2,7 +2,7 @@
 
 ## Structure
 
-`cmd/paster` loads configuration, opens the vault/store, runs expiry cleanup
+`cmd/mcp-pastebin` loads configuration, opens the vault/store, runs expiry cleanup
 and serves HTTP. `internal/config`, `vault`, `store`, `render`, `web` and
 `version` keep responsibilities separate. The Go runtime is CGO-free, including
 `modernc.org/sqlite`; Docker cross-compiles the app and the small `container-init`
@@ -45,12 +45,12 @@ map reads the stored entries, so it follows the new content at once.
 
 ## MCP for agents
 
-`internal/mcpserver` runs a second, unpublished listener (`PASTER_MCP_ADDR`) in the same
+`internal/mcpserver` runs a second, unpublished listener (`MCP_PASTEBIN_MCP_ADDR`) in the same
 process, because only one process can hold the store lock and the key. It serves the
 official Go SDK over stateless Streamable HTTP and is started only when
-`PASTER_MCP_TOKEN` (or the legacy `TRANSFER_MCP_TOKEN`) is set. Tools read the same in-memory entry map as the web UI and
+`MCP_PASTEBIN_MCP_TOKEN` (or the legacy `PASTER_MCP_TOKEN`/`TRANSFER_MCP_TOKEN`) is set. Tools read the same in-memory entry map as the web UI and
 write through `store.Create`. Tool names have no namespace; the mcp-gateway prefixes them
-(`paster_search` with the gateway backend `paster`).
+(`mcp-pastebin_search` with the gateway backend `mcp-pastebin`).
 
 `upload_file` takes files up to about 5.95 MiB inside the tool call (limit derived from the request body
 limit) and stores them as a *pending* entry that is completed only when all bytes are written; a failure removes it
@@ -127,11 +127,11 @@ data.** Never delete `vault.json` to “reset” an existing installation. Store
 passphrase separately from backups. Choosing a different passphrase requires an
 explicit future migration/export, not changing an environment variable.
 
-The project was renamed from *transfer* to *paster*, but the format identifiers
+The project was renamed from *transfer* via *paster* to *mcp-pastebin*, but the format identifiers
 stay byte-for-byte as written: the verification value, key-derivation and frame/stream context
 strings begin with `transfer:` and the database file is `transfer.db`. They are part of the
 on-disk format, so changing them would make existing data unreadable and break rollback to
-the previous build. The `X-Transfer-Request` header is still accepted next to `X-Paster-Request`.
+the previous builds. The `X-Paster-Request` and `X-Transfer-Request` headers are still accepted next to `X-Mcp-Pastebin-Request`.
 
 ## Bounded-memory authenticated file streams
 

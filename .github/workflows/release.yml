@@ -22,7 +22,6 @@ jobs:
     outputs:
       channel: ${{ steps.channel.outputs.channel }}
       version: ${{ steps.channel.outputs.version }}
-      image: ${{ steps.channel.outputs.image }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -32,11 +31,9 @@ jobs:
         env:
           RELEASE_REF: ${{ github.ref }}
         run: |
-          # The stable package keeps its name until the owner approves the move;
-          # it is fixed here so a repository rename cannot change it implicitly.
           case "$RELEASE_REF" in
-            refs/heads/main) channel=main; version=latest; image=transfer ;;
-            refs/heads/develop) channel=develop; version=dev; image=paster ;;
+            refs/heads/main) channel=main; version=latest ;;
+            refs/heads/develop) channel=develop; version=dev ;;
             refs/tags/*)
               version="${RELEASE_REF#refs/tags/}"
               version="${version#v}"
@@ -46,11 +43,10 @@ jobs:
                 exit 1
               }
               channel=release
-              image=transfer
               ;;
             *) exit 1 ;;
           esac
-          printf 'channel=%s\nversion=%s\nimage=%s\n' "$channel" "$version" "$image" >> "$GITHUB_OUTPUT"
+          printf 'channel=%s\nversion=%s\n' "$channel" "$version" >> "$GITHUB_OUTPUT"
 
   verify:
     name: Verify before publishing
@@ -78,7 +74,7 @@ jobs:
       - uses: docker/metadata-action@v6
         id: meta
         with:
-          images: ${{ env.REGISTRY }}/${{ github.repository_owner }}/${{ needs.channel.outputs.image }}
+          images: ${{ env.REGISTRY }}/${{ github.repository_owner }}/mcp-pastebin
           flavor: latest=false
           tags: |
             type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
@@ -116,4 +112,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-        run: gh release create "$TAG" --verify-tag --target main --title "transfer ${TAG#v}" --generate-notes
+        run: gh release create "$TAG" --verify-tag --target main --title "mcp-pastebin ${TAG#v}" --generate-notes

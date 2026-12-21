@@ -1,9 +1,9 @@
-# Backlog – paster (früher transfer)
+# Backlog – mcp-pastebin (früher transfer, dann paster)
 
-> Das Projekt heißt jetzt **paster** (Epic „Umbenennung transfer → paster“, T-107 ff.). Erledigte Einträge,
+> Das Projekt heißt jetzt **mcp-pastebin** (Epic „Umbenennung transfer → paster → mcp-pastebin“, T-107 ff.). Erledigte Einträge,
 > Entscheidungen und Verweise unten behalten den damaligen Namen **transfer** als Geschichte; dort wurde nichts umgeschrieben.
-> Gültig sind `PASTER_*`, Image `ghcr.io/daknoblo/paster:dev`, Gateway-Backend `paster`; die bisherigen
-> `TRANSFER_*`-Variablen, der Dienstname `transfer` und `transfer_*` bleiben bis auf Weiteres kompatibel.
+> Gültig sind `MCP_PASTEBIN_*`, Image `ghcr.io/daknoblo/mcp-pastebin` (`:latest` aus `main`, `:dev` aus `develop`), Gateway-Backend `mcp-pastebin`; die bisherigen
+> `PASTER_*`- und `TRANSFER_*`-Variablen, die Dienstnamen `paster` und `transfer` sowie die Präfixe `paster_*` und `transfer_*` bleiben bis auf Weiteres kompatibel.
 
 Stand: 2026-12-18 · Übersicht: relatives, fettes Erstelldatum (T-106) · Übersicht: Erstelldatum über der Größe, kein „Löschen“ je Zeile (T-105) · „Für Teams kopieren“ (T-104) · „Als Bild kopieren“ in Teilbilder unter 10.000 px (T-103) · Foundry-Deployments in der ganzen Ressourcengruppe (T-100) · Foundry-Deployments wie in ai-ui erkannt, GPT-6/5.5/5.6 über Responses (T-99) · Agenten laden Dateien nur noch mit `upload_file` hoch; der frühere Skript-Upload ist zurückgebaut (T-98) · Status: MVP und Betriebsgrundlage fertig, Epic „Organisation & Komfort“ umgesetzt (PR #13), Epic „transfer über MCP“ umgesetzt (PR #15; offen: Owner-Schritte O-3, O-4), Nachbesserung „Gruppen-„+“ und KI über Foundry“ in PR #16, Nachbesserung „Formular-Zeile, Sprache, Seitenbreite“ in PR #18, zwei kleine Rückfragen offen „Gruppen-„+“ und KI über Foundry“ in PR #16, Nachbesserung „Formular-Zeile, Sprache, Seitenbreite“ in PR #18, zwei kleine Rückfragen offen
 
@@ -25,12 +25,12 @@ Cloudflare (Access) und Traefik.
   Konfiguration: [docs/configuration.md](configuration.md).
 - Betrieb auf dem VPS: `127.0.0.1:8101` → Container `:8080`, externes Docker-Netz
   `docker_global`, Daten in `./appdata`, **Passphrase per Umgebungsvariable**
-  (`PASTER_PASSPHRASE` aus `.env`; bisher `TRANSFER_PASSPHRASE`, weiter gültig).
+  (`MCP_PASTEBIN_PASSPHRASE` aus `.env`; bisher `PASTER_PASSPHRASE` bzw. `TRANSFER_PASSPHRASE`, weiter gültig).
 - Cloudflare Access schützt den gesamten Hostnamen; die App selbst hat **keinen Login**.
-- Repo `daknoblo/transfer` ist **öffentlich** (die Umbenennung des Repos auf `paster` koordiniert der Owner separat nach der Dev-Phase), `main` per Ruleset geschützt (nur über PR).
+- Repo `daknoblo/mcp-pastebin` (früher `daknoblo/transfer`, dann `daknoblo/paster`; GitHub leitet alte URLs weiter) ist **öffentlich**, `main` per Ruleset geschützt (nur über PR).
   CI (Go, Browser-Tests, Container-Smokes), CodeQL, Dependabot und Release nach ghcr.io
-  (`main`, `develop`, Versionstags) laufen; `develop` veröffentlicht `ghcr.io/daknoblo/paster:dev`,
-  `main`/Tags weiter `ghcr.io/daknoblo/transfer` bis zur ausdrücklichen Freigabe.
+  (`main`, `develop`, Versionstags) laufen; alle Images gehen nach `ghcr.io/daknoblo/mcp-pastebin`
+  (`main` → `:latest`, `develop` → ausschließlich `:dev`). Die früheren Pakete `ghcr.io/daknoblo/transfer` und `ghcr.io/daknoblo/paster` werden nicht mehr aktualisiert, ihre Images bleiben für den Rückweg erhalten.
 - Noch **keine GitHub-Releases**. Gruppen, KI-Titel und die MCP-Schnittstelle (`docs/mcp.md`) sind umgesetzt.
 
 ## Entscheidungen
@@ -201,7 +201,7 @@ Epic 3 kann nach T-21 parallel zu Epic 2 laufen.
 **Epic 4 – Gateway, Doku, Client**
 
 - [x] **T-50** Compose-Beispiel: `TRANSFER_MCP_TOKEN` und `TRANSFER_PUBLIC_URL` (später `TRANSFER_AGENT_UPLOAD_URL`, T-97) in `environment`, Port 8102 bewusst nicht veröffentlicht; `.env`-Hinweis. [#15](https://github.com/daknoblo/transfer/pull/15)
-- [ ] **T-51** *(Owner, Anleitung in `docs/mcp.md`)* Backend im Gateway eintragen (Admin-Oberfläche): Namensraum `paster` (bisher `transfer`), URL `http://paster:8102/mcp` (bisher `http://transfer:8102/mcp`, weiter erreichbar), internes Token = `PASTER_MCP_TOKEN` (bisher `TRANSFER_MCP_TOKEN`).
+- [ ] **T-51** *(Owner, Anleitung in `docs/mcp.md`)* Backend im Gateway eintragen (Admin-Oberfläche): Namensraum `mcp-pastebin` (bisher `transfer`), URL `http://mcp-pastebin:8102/mcp` (bisher `http://transfer:8102/mcp`, weiter erreichbar), internes Token = `MCP_PASTEBIN_MCP_TOKEN` (bisher `TRANSFER_MCP_TOKEN`).
 - [x] **T-52** Gateway-Limits prüfen: Body 1 MiB und 30 s genügen für alle Tools (keine Dateiinhalte); nichts anheben. [#15](https://github.com/daknoblo/transfer/pull/15)
 - [x] **T-53** `docs/mcp.md` und README-Abschnitt (Deutsch): Tools, Konfiguration, Sicherheitsmodell inkl. Klartext im Modell-Kontext und Reichweite des Service-Tokens, Client-Beispiel für `~/.copilot/mcp-config.json` (Gateway mit den drei Headern, Tools heißen `transfer_…`), Umgebung für `transfer-cli`, Upload-Ablauf. [#15](https://github.com/daknoblo/transfer/pull/15)
 - [x] **T-54** Ende-zu-Ende-Test: Agent-Fluss (suchen, lesen, anlegen, `upload_file`, `prepare_upload` → curl-Skript → Eintrag in Gruppe) in Go-Tests und im Container-Smoke. [#15](https://github.com/daknoblo/transfer/pull/15) **Zurückgebaut nach Owner-Entscheidung 2026-12-16 (T-98).**
@@ -211,7 +211,7 @@ Epic 3 kann nach T-21 parallel zu Epic 2 laufen.
 
 - [~] **O-1** ~~Cloudflare-Service-Token für den transfer-Hostnamen~~ **entfällt** (E17: cloudflare-config bleibt unverändert).
 - [x] **O-2** ~~`MCP_GATEWAY_CF_CLIENT_ID` / `_SECRET` auf den Macs~~ entfällt mit T-98.
-- [ ] **O-3** Auf dem VPS in `.env`: `PASTER_MCP_TOKEN` (`openssl rand -hex 32`; ein vorhandenes `TRANSFER_MCP_TOKEN` gilt weiter). Eine alte Zeile `TRANSFER_AGENT_UPLOAD_URL=…` in `.env` und `docker-compose.yml` löschen (T-98).
+- [ ] **O-3** Auf dem VPS in `.env`: `MCP_PASTEBIN_MCP_TOKEN` (`openssl rand -hex 32`; ein vorhandenes `TRANSFER_MCP_TOKEN` gilt weiter). Eine alte Zeile `TRANSFER_AGENT_UPLOAD_URL=…` in `.env` und `docker-compose.yml` löschen (T-98).
 - [ ] **O-4** Backend im Gateway eintragen (T-51) und die Clients wie gehabt über das Gateway verwenden. Eine „Upload-Weiterleitung (URL)“ gibt es nicht mehr (T-98).
 
 #### Offene Fragen an den Owner (mit Empfehlung)
@@ -277,15 +277,17 @@ Die sechs ursprünglichen MCP-Fragen sind beantwortet (E11–E18). Neu aus der A
 - [x] **T-106** Übersicht (Owner-Wunsch 2026-12-18): Das Erstelldatum rechts ist **relativ und fett** statt absolut, das genaue Datum („18.12.2026, 14:17“) steht im Tooltip. Stufen (lokale Zeitzone des Browsers, Kalendertage): unter 1 Min. und Zukunft „gerade eben“ · „vor 1 Minute“/„vor 27 Minuten“ · heute „vor 1 Stunde“/„vor 2 Stunden“ · Kalendertag gestern „Gestern, 14:17“ (auch unter 24 h nach Mitternacht) · 2–6 Tage „vor 3 Tagen“ · ab 7 Tagen „08.12.2026“ **mit Jahr** (eindeutig über den Jahreswechsel, kein Sonderfall je Jahr; die Zeile hat Platz). Umsetzung: `<time class="entry-created" datetime="ISO" title="genaues Datum" aria-label="Erstellt am …">` (CSP-konform, kein Inline-JS; `time` hat die ARIA-Rolle `time` und darf benannt werden), Text aus `internal/web/src/date-model.js`, Auffrischung per `setInterval` jede Minute und bei Rückkehr zum Tab, ohne die Liste neu zu laden. Die Liste entsteht im Browser; ohne JS gibt es sie ohnehin nicht, daher kein serverseitiger Fallback. Größe darunter unverändert, nicht fett; Detailansicht unverändert absolut. Tests: `date-model.test.js` (alle Stufen, Singular/Plural, Gestern über Mitternacht, Monats-/Jahreswechsel, feste Uhr, zeitzonenunabhängig), Playwright „list rows show a bold relative creation date …“ (fett, `title`/`aria-label`/`datetime`, Aktualisierung per `page.clock`).
 - Tests: `teams-model.test.js` (Markdown mit Überschriften/Listen/Tabelle/Code/Links/Zitat/Aufgabenliste, Rich Text mit Styles, Code mit Tabs, gefährliche Links, keine class/style-Attribute, Aufteilung: Größe, geschlossene Blöcke, Reihenfolge), Go-Test für die Kästchen, drei Playwright-Tests (Zwischenablage mit `text/html` und `text/plain`, Nummern-Knöpfe bei langem Inhalt, Fehlermeldung; CSP-Verletzungen zählen als Fehler). Einschränkungen: Teams übernimmt beim Einfügen **keine Syntax-Hervorhebung** (dafür „Als Bild kopieren“); wie Teams Tabellen, verschachtelte Listen und `<ol start>` im Eingabefeld darstellt, entscheidet der Teams-Client; Teile sind getrennte Nachrichten, ein über Teile geteilter Listenpunkt beginnt im nächsten Teil als neuer Punkt.
 
-### Epic „Umbenennung transfer → paster“ (Dev-Phase, nur `develop`)
+### Epic „Umbenennung transfer → paster → mcp-pastebin“
 
-Owner-Entscheidung: vollständige Umbenennung mit Übergang für bestehende Installationen. Stable (`main`, `ghcr.io/daknoblo/transfer:latest`) bleibt bis zur ausdrücklichen Freigabe unverändert.
+Owner-Entscheidung: vollständige Umbenennung mit Übergang für bestehende Installationen. Nach dem Zwischennamen **paster** (T-107–T-111, nur auf `develop` veröffentlicht, nie auf `main`) wählte der Owner am 2026-12-21 den endgültigen Namen **mcp-pastebin** für App und Repo (T-112, T-113).
 
-- [x] **T-107** Namen in Oberfläche (Titel, Marke, Footer, Texte), Go-Modul `github.com/daknoblo/paster`, Binary `paster` (`cmd/paster`, `/app/paster`), MCP-Identität (Server-Name `paster`, Realm, Hinweise), Docker-Compose-Beispiel (Dienst/Container `paster`, Netzwerk-Alias `transfer`), CI und Dokumentation. Veröffentlichung: `develop` → `ghcr.io/daknoblo/paster:dev`; `main`/Tags unverändert `ghcr.io/daknoblo/transfer` (im Workflow fest verdrahtet, damit eine Repo-Umbenennung den Stable-Namen nicht still ändert).
-- [x] **T-108** Konfiguration `PASTER_*` mit Rückfall auf `TRANSFER_*` (Passphrase, Token, `_FILE`, Adresse, Datenverzeichnis, Limits). `PASTER_*` gewinnt; Passphrase und MCP-Token mit **unterschiedlichen** Werten unter beiden Namen verweigern den Start (ohne Werte im Fehler oder Log); das Log nennt genutzte und überlagerte `TRANSFER_*`-Namen. Keine neuen Pflicht-Secrets; das Image setzt keine `*_ADDR`/`*_DATA_DIR`-Standards mehr, die alte Werte überschreiben würden.
-- [x] **T-109** Daten unverändert: `./appdata`, `transfer.db`, `vault.json`, `blobs/`, `.lock` und die Kryptoformate (`transfer:…`-Kontexte, `TRS1`) behalten ihre Namen; kein Kopieren, Umbenennen, Neuinitialisieren. Header `X-Paster-Request` (Oberfläche), `X-Transfer-Request` wird weiter akzeptiert. Rückweg auf den bisherigen Build getestet (Lesen, Bearbeiten, Download).
-- [x] **T-110** Tests: Konfiguration (Vorrang, Rückfall, Konflikt ohne Secret-Ausgabe), Host `paster`/`transfer`, Header, Container-Smoke (Compose mit alter und neuer `.env`, Upgrade und Rückweg auf demselben Volume mit optionalem Altbuild, Konflikt beim Start), Browser-Tests.
-- [ ] **T-111** *(Owner, nach der Dev-Phase)* GitHub-Repo, GHCR-Pakete, Gateway-Backend, Hostname und lokale Klone umstellen; Reihenfolge und Rückwege im PR-Bericht und in [docs/installation.md](installation.md#upgrading-from-transfer). Nichts davon geschieht automatisch mit dem Repo: weder GHCR-Pakete noch DNS ziehen mit.
+- [x] **T-107** Namen in Oberfläche, Go-Modul, Binary, MCP-Identität, Compose-Beispiel (Netzwerk-Alias `transfer`), CI und Dokumentation von transfer auf paster; `develop` → `ghcr.io/daknoblo/paster:dev`.
+- [x] **T-108** Konfiguration mit Rückfall auf die alten Namen: das neue Präfix gewinnt; Passphrase und MCP-Token mit **unterschiedlichen** Werten unter mehreren Namen verweigern den Start (ohne Werte im Fehler oder Log); das Log nennt genutzte und überlagerte Legacy-Namen (nur Namen). Keine neuen Pflicht-Secrets; das Image setzt keine `*_ADDR`/`*_DATA_DIR`-Standards, die alte Werte überschreiben würden.
+- [x] **T-109** Daten unverändert: `./appdata`, `transfer.db`, `vault.json`, `blobs/`, `.lock` und die Kryptoformate (`transfer:…`-Kontexte, `TRS1`) behalten ihre Namen; kein Kopieren, Umbenennen, Neuinitialisieren. Die Header `X-Transfer-Request` und `X-Paster-Request` werden weiter akzeptiert.
+- [x] **T-110** Tests: Konfiguration (Vorrang, Rückfall, Konflikt ohne Secret-Ausgabe), Hosts, Header, Container-Smoke (Compose mit alter und neuer `.env`, Upgrade und Rückweg auf demselben Volume, Konflikt beim Start), Browser-Tests.
+- [x] **T-111** GitHub-Repo `daknoblo/transfer` → `daknoblo/paster` umbenannt (Owner, gleiche Repo-ID).
+- [x] **T-112** Endgültiger Name **mcp-pastebin**: Repo `daknoblo/mcp-pastebin` (Owner, gleiche Repo-ID), Go-Modul `github.com/daknoblo/mcp-pastebin`, `cmd/mcp-pastebin`, Binary/Container/Dienst `mcp-pastebin`, Image `ghcr.io/daknoblo/mcp-pastebin` (`develop` → ausschließlich `:dev`, `main` → `:latest`, Tags `X.Y.Z`), Release-Titel „mcp-pastebin X.Y.Z“, UI/Titel/Footer, MCP-Serveridentität, Compose-Beispiel (`mcp-pastebin:latest`, Netzwerk-Aliase `paster` und `transfer`), README-Badges, `SECURITY.md`, Doku.
+- [x] **T-113** Konfiguration `MCP_PASTEBIN_<NAME>` (gleiche Suffixe wie bisher, inkl. `_FILE`); `PASTER_*` und `TRANSFER_*` bleiben Rückfall (Priorität `MCP_PASTEBIN_*` > `PASTER_*` > `TRANSFER_*`); MCP-Hosts `mcp-pastebin`, `paster`, `transfer`; Header `X-Mcp-Pastebin-Request` (alte Header weiter akzeptiert). Upgrade und Rückweg aus beiden Vorgängern (Datei, Bearbeiten, MCP, alte Compose) geprüft. Die alten Pakete `transfer` und `paster` bleiben für den Rückweg bestehen. Offen beim Owner: Gateway-Backend auf `mcp-pastebin` umstellen, Hostname/DNS, Paketsichtbarkeit.
 
 ### Später
 
@@ -304,7 +306,7 @@ Owner-Entscheidung: vollständige Umbenennung mit Übergang für bestehende Inst
 ## Voraussetzungen
 
 - [ ] **Cloudflare Access** schützt den Hostnamen von transfer vor dem ersten produktiven Start (außerhalb des Repos, cloudflare-config); der transfer-Hostname braucht kein Service-Token (E17).
-- [ ] **mcp-gateway** läuft mit Admin-Oberfläche und kann das Backend `paster` (bisher `transfer`) im Netz `docker_global` erreichen (T-51); Stand: Gateway-MVP auf `develop`.
+- [ ] **mcp-gateway** läuft mit Admin-Oberfläche und kann das Backend `mcp-pastebin` (bisher `transfer`) im Netz `docker_global` erreichen (T-51); Stand: Gateway-MVP auf `develop`.
 - [ ] **Gruppen-PR** (T-10) gemergt, bevor das MCP-Epic beginnt.
 - [ ] **Passphrase sichern**, getrennt vom Backup des Datenverzeichnisses: verloren = Daten verloren.
 

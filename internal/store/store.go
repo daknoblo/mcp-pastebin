@@ -18,8 +18,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/daknoblo/paster/internal/config"
-	"github.com/daknoblo/paster/internal/vault"
+	"github.com/daknoblo/mcp-pastebin/internal/config"
+	"github.com/daknoblo/mcp-pastebin/internal/vault"
 	"github.com/gofrs/flock"
 	"golang.org/x/net/html"
 	_ "modernc.org/sqlite"
@@ -97,7 +97,7 @@ func Open(dir, passphrase string, maxFile int64) (*Store, error) {
 		return nil, err
 	}
 	if !locked {
-		return nil, errors.New("Datenverzeichnis wird bereits von einer anderen Paster-Instanz verwendet")
+		return nil, errors.New("Datenverzeichnis wird bereits von einer anderen mcp-pastebin-Instanz verwendet")
 	}
 	ok := false
 	defer func() {
@@ -112,7 +112,7 @@ func Open(dir, passphrase string, maxFile int64) (*Store, error) {
 	if err := os.MkdirAll(filepath.Join(dir, "blobs"), 0o700); err != nil {
 		return nil, err
 	}
-	// The file name predates the rename to paster; existing data directories depend on it.
+	// The file name predates the rename to mcp-pastebin; existing data directories depend on it.
 	dbPath := filepath.Join(dir, "transfer.db")
 	f, err := os.OpenFile(dbPath, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
