@@ -14,18 +14,18 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     export CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH; \
     go build -trimpath \
-    -ldflags="-s -w -X github.com/daknoblo/paster/internal/version.Version=${VERSION} -X github.com/daknoblo/paster/internal/version.Commit=${COMMIT} -X github.com/daknoblo/paster/internal/version.Date=${DATE}" \
-    -o /out/paster ./cmd/paster && \
+    -ldflags="-s -w -X github.com/daknoblo/mcp-pastebin/internal/version.Version=${VERSION} -X github.com/daknoblo/mcp-pastebin/internal/version.Commit=${COMMIT} -X github.com/daknoblo/mcp-pastebin/internal/version.Date=${DATE}" \
+    -o /out/mcp-pastebin ./cmd/mcp-pastebin && \
     go build -trimpath -ldflags="-s -w" -o /out/container-init ./cmd/container-init
 RUN mkdir -m 0700 /out/appdata
 
 FROM gcr.io/distroless/static:nonroot
 WORKDIR /app
-COPY --from=builder /out/paster /app/paster
+COPY --from=builder /out/mcp-pastebin /app/mcp-pastebin
 COPY --from=builder /out/container-init /container-init
 COPY --from=builder --chown=65532:65532 /out/appdata /appdata
-# No PASTER_*/TRANSFER_* defaults here: an image default would override the
-# legacy TRANSFER_* settings of existing Compose files. The app defaults to :8080 and /appdata.
+# No MCP_PASTEBIN_*/PASTER_*/TRANSFER_* defaults here: an image default would override the
+# legacy settings of existing Compose files. The app defaults to :8080 and /appdata.
 ENV TZ=Europe/Berlin TMPDIR=/appdata SQLITE_TMPDIR=/appdata
 EXPOSE 8080
 VOLUME ["/appdata"]

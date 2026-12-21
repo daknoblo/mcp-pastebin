@@ -20,7 +20,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/daknoblo/paster/internal/foundry"
+	"github.com/daknoblo/mcp-pastebin/internal/foundry"
 )
 
 const (

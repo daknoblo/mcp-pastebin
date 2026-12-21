@@ -80,7 +80,7 @@ func Open(dir, passphrase string) (*Vault, error) {
 		return nil, err
 	}
 	v := &Vault{key: key, aead: aead}
-	// "transfer:" labels and the transfer.db name are on-disk format: they predate the rename to paster and must not change.
+	// "transfer:" labels and the transfer.db name are on-disk format: they predate the rename to mcp-pastebin and must not change.
 	check := []byte("transfer: vault verification v1")
 	if fresh {
 		h.Check, err = v.Seal(check, "vault:verification:v1")

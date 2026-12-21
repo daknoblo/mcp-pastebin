@@ -74,7 +74,7 @@ jobs:
       - uses: docker/metadata-action@v6
         id: meta
         with:
-          images: ${{ env.REGISTRY }}/${{ github.repository_owner }}/paster
+          images: ${{ env.REGISTRY }}/${{ github.repository_owner }}/mcp-pastebin
           flavor: latest=false
           tags: |
             type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
@@ -112,4 +112,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-        run: gh release create "$TAG" --verify-tag --target main --title "paster ${TAG#v}" --generate-notes
+        run: gh release create "$TAG" --verify-tag --target main --title "mcp-pastebin ${TAG#v}" --generate-notes

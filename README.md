@@ -1,11 +1,11 @@
-# paster
+# mcp-pastebin
 
-[![CI](https://github.com/daknoblo/paster/actions/workflows/ci.yml/badge.svg)](https://github.com/daknoblo/paster/actions/workflows/ci.yml)
-[![CodeQL](https://github.com/daknoblo/paster/actions/workflows/codeql.yml/badge.svg)](https://github.com/daknoblo/paster/actions/workflows/codeql.yml)
-[![Go](https://img.shields.io/github/go-mod/go-version/daknoblo/paster)](go.mod)
-[![GHCR](https://img.shields.io/badge/ghcr.io-paster-blue?logo=docker)](https://github.com/users/daknoblo/packages/container/package/paster)
+[![CI](https://github.com/daknoblo/mcp-pastebin/actions/workflows/ci.yml/badge.svg)](https://github.com/daknoblo/mcp-pastebin/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/daknoblo/mcp-pastebin/actions/workflows/codeql.yml/badge.svg)](https://github.com/daknoblo/mcp-pastebin/actions/workflows/codeql.yml)
+[![Go](https://img.shields.io/github/go-mod/go-version/daknoblo/mcp-pastebin)](go.mod)
+[![GHCR](https://img.shields.io/badge/ghcr.io-mcp--pastebin-blue?logo=docker)](https://github.com/users/daknoblo/packages/container/package/mcp-pastebin)
 
-**paster** (formerly *transfer*) is a private, self-hosted pastebin and file drop for one person.
+**mcp-pastebin** (formerly *transfer*, then *paster*) is a private, self-hosted pastebin and file drop for one person.
 It is a pure-Go, single-binary application with an entirely German interface,
 designed for Docker behind an **HTTPS reverse proxy and Cloudflare Access**.
 
@@ -94,7 +94,7 @@ designed for Docker behind an **HTTPS reverse proxy and Cloudflare Access**.
   (`<time datetime title aria-label>`) and the text refreshes every minute without
   reloading. The detail view keeps the absolute date.
 - **AI title suggestions** (optional): paste text or read a text file and
-  paster proposes a short German title. Either pin an Azure AI Foundry
+  mcp-pastebin proposes a short German title. Either pin an Azure AI Foundry
   resource with a service principal through `AZURE_*` variables (like ai-ui; the
   settings page lists the deployments of all OpenAI/AIServices accounts in the
   resource group of `AZURE_RESOURCE_ID`) or configure an
@@ -123,23 +123,23 @@ Go 1.27.5 or newer is sufficient; the compiled browser assets are committed.
 Use a private localhost listener, not a public interface:
 
 ```bash
-go build -o bin/paster ./cmd/paster
-read -rs -p "Passphrase: " PASTER_PASSPHRASE; echo
-export PASTER_PASSPHRASE
-PASTER_ADDR=127.0.0.1:8080 PASTER_DATA_DIR=./data ./bin/paster
+go build -o bin/mcp-pastebin ./cmd/mcp-pastebin
+read -rs -p "Passphrase: " MCP_PASTEBIN_PASSPHRASE; echo
+export MCP_PASTEBIN_PASSPHRASE
+MCP_PASTEBIN_ADDR=127.0.0.1:8080 MCP_PASTEBIN_DATA_DIR=./data ./bin/mcp-pastebin
 ```
 
 Open <http://localhost:8080>. Clipboard APIs work on localhost; elsewhere HTTPS
 is required. On shells without `read -p`, set the secret with your shell's
-equivalent or use `PASTER_PASSPHRASE_FILE`. The former `TRANSFER_*` variables
-still work (see [Upgrading from transfer](#upgrading-from-transfer)).
+equivalent or use `MCP_PASTEBIN_PASSPHRASE_FILE`. The former `PASTER_*` and `TRANSFER_*` variables
+still work (see [Upgrading from transfer or paster](#upgrading-from-transfer-or-paster)).
 
 ## Docker
 
 ```bash
 cp deploy/docker-compose.example.yml compose.yml
 umask 077
-printf 'PASTER_PASSPHRASE=%s\n' "$(openssl rand -base64 48)" > .env
+printf 'MCP_PASTEBIN_PASSPHRASE=%s\n' "$(openssl rand -base64 48)" > .env
 chmod 0600 .env
 docker network inspect docker_global >/dev/null 2>&1 || docker network create docker_global
 ```
@@ -148,12 +148,12 @@ For a new deployment only: back up the passphrase separately; never replace
 an existing passphrase. **Enable Cloudflare Access and protect the origin first.**
 The Compose example binds the host port only to `127.0.0.1:8101`; a same-host
 proxy/tunnel can use that address. A containerized reverse proxy on the external
-`docker_global` network reaches `paster:8080` (the old name `transfer` stays as a network alias). Use an existing network or create
+`docker_global` network reaches `mcp-pastebin:8080` (the earlier names `paster` and `transfer` stay as network aliases). Use an existing network or create
 it once as above, and attach your proxy to it. Then run:
 
 ```bash
 docker compose up -d
-docker compose logs -f paster
+docker compose logs -f mcp-pastebin
 ```
 
 Only the passphrase is required in `.env`. **No manual directory creation or
@@ -173,33 +173,35 @@ database within Docker's default ten-second stop window. Interrupted uploads
 remain resumable; no `stop_grace_period` override is needed.
 See the [image/app defaults](docs/configuration.md).
 
-Images are published to `ghcr.io/daknoblo/paster`: `latest` from `main`, `dev`
+Images are published to `ghcr.io/daknoblo/mcp-pastebin`: `latest` from `main`, `dev`
 (plus immutable `sha-dev-…` tags) only from `develop`, version tags `X.Y.Z`, `X.Y`
-(also accepting `vX.Y.Z` Git tags) and immutable `sha-…` tags. The former package
-`ghcr.io/daknoblo/transfer` is no longer updated; its existing images stay available
+(also accepting `vX.Y.Z` Git tags) and immutable `sha-…` tags. The former packages
+`ghcr.io/daknoblo/transfer` and `ghcr.io/daknoblo/paster` are no longer updated; their existing images stay available
 for rollback. Production should pin a release or digest. Linux amd64 and arm64 are supported.
 
 See [installation](docs/installation.md) for Cloudflare/origin protection,
 proxy body limits/timeouts, optional passphrase-file permissions, updates and backups.
 
-## Upgrading from transfer
+## Upgrading from transfer or paster
 
-The rename keeps existing installations working; nothing inside `./appdata` is
+The project was called *transfer*, then briefly *paster*, and is now **mcp-pastebin**.
+The renames keep existing installations working; nothing inside `./appdata` is
 renamed or migrated (`transfer.db`, `vault.json`, `blobs/` and the encryption
 format stay as they are), so encrypted data, links and uploads survive in place.
 
-- `TRANSFER_*` variables (including `TRANSFER_PASSPHRASE` and `TRANSFER_MCP_TOKEN`) still work.
-  `PASTER_*` wins when both are set; secrets (passphrase, MCP token) set to
-  **different** values under both names refuse startup, without printing them.
-  The log lists legacy names in use.
-- The old Compose file works with the new image after changing only the image reference (service `transfer`, container
-  `transfer`, `.env` untouched); the gateway keeps reaching `http://transfer:8102/mcp`. The new example
-  Compose uses service/container `paster` plus the network alias `transfer`, so both
-  `http://paster:8102/mcp` and `http://transfer:8102/mcp` work, and reads an old `.env` as is.
+- Settings: `MCP_PASTEBIN_<NAME>` replaces `PASTER_<NAME>` and `TRANSFER_<NAME>` one to one
+  (for example `MCP_PASTEBIN_PASSPHRASE`, `MCP_PASTEBIN_MCP_TOKEN`, `MCP_PASTEBIN_DATA_DIR`, each also with
+  `_FILE` where it existed). The old names still work. Priority: `MCP_PASTEBIN_*`, then `PASTER_*`,
+  then `TRANSFER_*`. Secrets (passphrase, MCP token) set to **different** values under several
+  names refuse startup, without printing them. The log lists legacy names in use.
+- An old Compose file (service `transfer` or `paster`, `.env` untouched) works with the new image after changing only
+  the image reference; the gateway keeps reaching `http://transfer:8102/mcp` or `http://paster:8102/mcp`. The new example
+  Compose uses service/container `mcp-pastebin` plus the network aliases `paster` and `transfer`, so all
+  three hostnames work on port 8102, and it reads an old `.env` as is.
 - MCP tool names come from the gateway backend name: backend `transfer` gives
-  `transfer_search`, backend `paster` gives `paster_search`. Paster adds no prefix itself.
+  `transfer_search`, backend `mcp-pastebin` gives `mcp-pastebin_search`. mcp-pastebin adds no prefix itself.
 
-Step-by-step switch and rollback: [docs/installation.md](docs/installation.md#upgrading-from-transfer).
+Step-by-step switch and rollback: [docs/installation.md](docs/installation.md#upgrading-from-transfer-or-paster).
 
 ## KI-Titel
 
@@ -208,9 +210,9 @@ Es gibt zwei Modi:
 
 **Foundry-Modus (Service Principal, wie ai-ui).** Gesetzt wird `AZURE_RESOURCE_ID` plus
 `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` und `AZURE_CLIENT_SECRET` (optional `AZURE_ENDPOINT`, `…/openai/v1`,
-als Festlegung statt Ermittlung). paster holt per Client-Credentials ein Token (kein Azure-CLI, kein SDK),
+als Festlegung statt Ermittlung). mcp-pastebin holt per Client-Credentials ein Token (kein Azure-CLI, kein SDK),
 liest Endpunkte und Deployments aus den ARM-Metadaten und ruft den Chat mit dem Token auf.
-`AZURE_RESOURCE_ID` ist der **Anker**; zusätzlich findet paster wie ai-ui über die ARM-Liste „Accounts – List By
+`AZURE_RESOURCE_ID` ist der **Anker**; zusätzlich findet mcp-pastebin wie ai-ui über die ARM-Liste „Accounts – List By
 Resource Group“ alle **OpenAI-/AIServices-Konten derselben Ressourcengruppe** (andere Arten wie Document
 Intelligence werden ignoriert). So funktionieren Deployments in anderen Ressourcen oder Regionen ohne
 Umkonfiguration; es gibt keine neue Variable. Jedes Konto hat seinen eigenen Endpunkt, gelesen wird mit höchstens
@@ -232,7 +234,7 @@ Welche Deployments wählbar sind, entscheidet wie in ai-ui eine **Profil-Tabelle
 liefert; die ARM-Capabilities sind nur ein Zusatzhinweis (`chatCompletion=false` sperrt, `chatCompletion=true`
 macht ein unbekanntes Modell auf einem bekannten Format wählbar). Nicht wählbare Deployments (Embedding, Bild,
 Audio/Realtime, Pro/Codex, Anthropic, Batch, unbekannte Modelle) stehen in der Auswahl darunter ausgegraut mit
-Grund. Modelle der Familien GPT-6 (Astra), GPT-5.5 und GPT-5.6 spricht paster für Titel und „Verbindung
+Grund. Modelle der Familien GPT-6 (Astra), GPT-5.5 und GPT-5.6 spricht mcp-pastebin für Titel und „Verbindung
 testen“ über die **Responses-API** an (niedrigste Reasoning-Stufe, kurze Ausgabe), alle anderen über Chat
 Completions. **Ein neues Modell muss wie in ai-ui in `modelProfiles` eingetragen werden** (und bei Responses-Pflicht
 in `UsesResponses`), sonst erscheint es mit dem Grund „unbekanntes Modell“ ausgegraut.
@@ -243,9 +245,9 @@ Einstellungen, wie bisher (Key verschlüsselt gespeichert, nie wieder angezeigt)
 Benötigte Azure-Rollen für den Service Principal:
 
 - **Reader auf der Ressourcengruppe** (ARM-Lesezugriff): listet die Konten der Gruppe auf und liest Endpunkte und
-  Deployments für „Deployments aktualisieren“. Fehlt Reader auf der Gruppe, nutzt paster nur das Konto aus
+  Deployments für „Deployments aktualisieren“. Fehlt Reader auf der Gruppe, nutzt mcp-pastebin nur das Konto aus
   `AZURE_RESOURCE_ID` (dafür reicht Reader auf dem Konto) und zeigt auf der Einstellungsseite einen Hinweis;
-  zuletzt gelesene Daten bleiben erhalten. Ohne ARM-Lesezugriff kennt paster weder Deployments noch Endpunkte
+  zuletzt gelesene Daten bleiben erhalten. Ohne ARM-Lesezugriff kennt mcp-pastebin weder Deployments noch Endpunkte
   (auch `AZURE_ENDPOINT` wird dagegen geprüft), und es gibt keine KI-Titel.
 - **Cognitive Services OpenAI User auf jedem genutzten Konto** (oder auf der Gruppe) für den Titel-Aufruf und
   „Verbindung testen“.
@@ -253,7 +255,7 @@ Benötigte Azure-Rollen für den Service Principal:
   Daten dieses Kontos nutzbar; ein Hinweis nennt das Konto. Rollenzuweisungen brauchen einige Minuten.
 
 Derselbe Service Principal wie für ai-ui kann verwendet werden; die Rollen müssen dann zusätzlich auf der
-Ressourcengruppe bzw. den Konten zugewiesen sein, die paster nutzt (nur Lesen und Chat, paster vergibt nie Rollen
+Ressourcengruppe bzw. den Konten zugewiesen sein, die mcp-pastebin nutzt (nur Lesen und Chat, mcp-pastebin vergibt nie Rollen
 und ändert nichts in Azure). Anlegen wie in ai-ui: `az ad sp create-for-rbac --role 'Cognitive Services OpenAI User' --scopes <Gruppen-ID>`,
 danach zusätzlich `az role assignment create --role Reader --assignee <appId> --scope <Gruppen-ID>`.
 Das Secret läuft ab (bei ai-ui standardmäßig nach einem Jahr); vor Ablauf ein neues Secret in `.env` eintragen.
@@ -263,21 +265,21 @@ bei Zeitüberschreitung (10 s) oder Fehlern wird lokal aus der ersten sinnvollen
 
 ## MCP für Agenten
 
-Mit `PASTER_MCP_TOKEN` (mindestens 32 Zeichen; das bisherige `TRANSFER_MCP_TOKEN` gilt weiter) startet paster einen **zweiten, nicht
+Mit `MCP_PASTEBIN_MCP_TOKEN` (mindestens 32 Zeichen; die bisherigen `PASTER_MCP_TOKEN` und `TRANSFER_MCP_TOKEN` gelten weiter) startet mcp-pastebin einen **zweiten, nicht
 veröffentlichten Listener** (`:8102`, Pfad `/mcp`, zustandslos, offizielles Go-SDK). Das
-[mcp-gateway](https://github.com/daknoblo/mcp-gateway) trägt es als Backend `paster` ein
-(`http://paster:8102/mcp`, Token = `PASTER_MCP_TOKEN`); Clients sehen die Tools als
-`paster_search`, `paster_list`, `paster_list_groups`, `paster_get`, `paster_get_file`,
-`paster_create` und `paster_upload_file`. Der Präfix kommt allein aus dem Backend-Namen im Gateway: Bis zur
-Umstellung bleibt das Backend `transfer` (`http://transfer:8102/mcp`, Tools `transfer_*`) gültig, der Dienst ist
-unter beiden Namen erreichbar. Ohne Token ist MCP aus.
+[mcp-gateway](https://github.com/daknoblo/mcp-gateway) trägt es als Backend `mcp-pastebin` ein
+(`http://mcp-pastebin:8102/mcp`, Token = `MCP_PASTEBIN_MCP_TOKEN`); Clients sehen die Tools als
+`mcp-pastebin_search`, `mcp-pastebin_list`, `mcp-pastebin_list_groups`, `mcp-pastebin_get`, `mcp-pastebin_get_file`,
+`mcp-pastebin_create` und `mcp-pastebin_upload_file`. Der Präfix kommt allein aus dem Backend-Namen im Gateway: Bis zur
+Umstellung bleibt das Backend `transfer` (`http://transfer:8102/mcp`, Tools `transfer_*`) bzw. `paster` (`http://paster:8102/mcp`, Tools `paster_*`) gültig, der Dienst ist
+unter allen drei Namen erreichbar. Ohne Token ist MCP aus.
 
 - Agenten dürfen **lesen und anlegen**, nie löschen oder ändern; alle Agenten sehen alle Einträge.
-- Text bis 4 MiB (`PASTER_MCP_MAX_BYTES`, 1 Mio. Token Kontext ≈ 4 MB Text, Maximum 16 MiB); **Inhalte gehen im Klartext in den Modell-Kontext**
+- Text bis 4 MiB (`MCP_PASTEBIN_MCP_MAX_BYTES`, 1 Mio. Token Kontext ≈ 4 MB Text, Maximum 16 MiB); **Inhalte gehen im Klartext in den Modell-Kontext**
   und in die Protokolle des Clients.
-- Dateien bis ca. 5,95 MiB (abgeleitet aus `PASTER_MCP_MAX_BODY_BYTES`, Standard 8 MiB wie im Gateway) lädt `paster_upload_file` direkt hoch (Text oder base64 im Aufruf); das Ausgabelimit des Modells begrenzt zusätzlich.
+- Dateien bis ca. 5,95 MiB (abgeleitet aus `MCP_PASTEBIN_MCP_MAX_BODY_BYTES`, Standard 8 MiB wie im Gateway) lädt `mcp-pastebin_upload_file` direkt hoch (Text oder base64 im Aufruf); das Ausgabelimit des Modells begrenzt zusätzlich.
   Einen Upload per Skript gibt es nicht mehr: Größere Dateien lädt der Owner selbst über die Weboberfläche hoch, der Agent sagt ihm das.
-- Compose braucht nur `PASTER_MCP_TOKEN` in der `.env`; Port 8102 bleibt unveröffentlicht.
+- Compose braucht nur `MCP_PASTEBIN_MCP_TOKEN` in der `.env`; Port 8102 bleibt unveröffentlicht.
 
 Alle Tools, Limits, Sicherheitsmodell, Gateway-Eintrag und Owner-Schritte: [docs/mcp.md](docs/mcp.md).
 
@@ -289,7 +291,7 @@ npm run build                  # rebuild committed CodeMirror/DOMPurify bundle
 make check                     # gofmt check, vet, race tests, JS tests, static build
 npx playwright install chromium
 npm run test:e2e               # actual browser: clipboard, uploads, resume, CSP
-docker build -t paster:smoke .
+docker build -t mcp-pastebin:smoke .
 node --test scripts/container-smoke.test.mjs # bind/named volumes, permissions, stop/resume, read-only root
 ```
 

@@ -1,11 +1,11 @@
 {
-  "name": "paster-assets",
+  "name": "mcp-pastebin-assets",
   "private": true,
   "type": "module",
   "scripts": {
     "build": "esbuild internal/web/src/app.js --bundle --minify --target=es2022 --outfile=internal/web/static/app.js",
     "test": "node --test internal/web/src/*.test.js",
-    "test:e2e": "go build -o bin/paster ./cmd/paster && playwright test"
+    "test:e2e": "go build -o bin/mcp-pastebin ./cmd/mcp-pastebin && playwright test"
   },
   "dependencies": {
     "@codemirror/commands": "^6.10.0",

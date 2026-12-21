@@ -1,7 +1,7 @@
 .PHONY: build assets test check
 
 build:
-	CGO_ENABLED=0 go build -trimpath -o bin/paster ./cmd/paster
+	CGO_ENABLED=0 go build -trimpath -o bin/mcp-pastebin ./cmd/mcp-pastebin
 
 assets:
 	npm ci

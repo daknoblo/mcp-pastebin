@@ -40,7 +40,7 @@ type Config struct {
 	CleanupInterval time.Duration
 	UploadTimeout   time.Duration
 
-	// MCPEnabled is true when PASTER_MCP_TOKEN (or legacy TRANSFER_MCP_TOKEN) is set; without it no MCP
+	// MCPEnabled is true when MCP_PASTEBIN_MCP_TOKEN (or the legacy PASTER_/TRANSFER_ names) is set; without it no MCP
 	// listener exists.
 	MCPEnabled       bool
 	MCPToken         string
@@ -61,15 +61,19 @@ type Config struct {
 	AzureEndpoint     string
 }
 
-const (
-	envPrefix    = "PASTER_"
-	legacyPrefix = "TRANSFER_"
-)
+const envPrefix = "MCP_PASTEBIN_"
 
-// lookup reads PASTER_<name> and falls back to the legacy TRANSFER_<name>. It
-// returns the variable that supplied the value so errors name the right one.
+// legacyPrefixes are the names of the project's earlier incarnations, highest
+// priority first. Existing .env files and Compose files keep working with them.
+var legacyPrefixes = []string{"PASTER_", "TRANSFER_"}
+
+var prefixes = append([]string{envPrefix}, legacyPrefixes...)
+
+// lookup reads MCP_PASTEBIN_<name> and falls back to the legacy PASTER_<name> and
+// TRANSFER_<name>. It returns the variable that supplied the value so errors
+// name the right one.
 func lookup(name string) (value, source string) {
-	for _, prefix := range []string{envPrefix, legacyPrefix} {
+	for _, prefix := range prefixes {
 		if v := os.Getenv(prefix + name); v != "" {
 			return v, prefix + name
 		}
@@ -104,38 +108,48 @@ func readSecret(prefix, name, label string) (string, error) {
 	return value, nil
 }
 
-// secret resolves a secret from the PASTER_ and the legacy TRANSFER_ variables.
-// Differing values refuse startup instead of silently choosing one: a stale
-// token or passphrase must not stay valid unnoticed. Values are never printed.
+// secret resolves a secret from the MCP_PASTEBIN_ variables and the legacy
+// PASTER_ and TRANSFER_ ones. Differing values refuse startup instead of
+// silently choosing one: a stale token or passphrase must not stay valid
+// unnoticed. Values are never printed.
 func secret(name, label string) (string, error) {
-	current, err := readSecret(envPrefix, name, label)
-	if err != nil {
-		return "", err
-	}
-	legacy, err := readSecret(legacyPrefix, name, label)
-	if err != nil {
-		return "", err
-	}
-	if current != "" && legacy != "" && current != legacy {
-		return "", fmt.Errorf("%s%s und %s%s (oder deren _FILE-Varianten) haben unterschiedliche Werte; nur %s%s verwenden oder beide angleichen", envPrefix, name, legacyPrefix, name, envPrefix, name)
-	}
-	if current != "" {
-		return current, nil
-	}
-	return legacy, nil
-}
-
-// LegacyEnv lists the TRANSFER_ settings in use and those shadowed because the
-// matching PASTER_ setting wins. Callers only log the names.
-func LegacyEnv() (used, shadowed []string) {
-	for _, name := range []string{"ADDR", "DATA_DIR", "PASSPHRASE", "PASSPHRASE_FILE", "MAX_FILE_SIZE", "CLEANUP_INTERVAL", "UPLOAD_TIMEOUT", "MCP_TOKEN", "MCP_TOKEN_FILE", "MCP_ADDR", "MCP_MAX_BYTES", "MCP_MAX_BODY_BYTES", "MCP_READONLY", "MCP_RATE_LIMIT", "MCP_HOSTS"} {
-		if os.Getenv(legacyPrefix+name) == "" {
+	var found string
+	for _, prefix := range prefixes {
+		value, err := readSecret(prefix, name, label)
+		if err != nil {
+			return "", err
+		}
+		if value == "" {
 			continue
 		}
-		if os.Getenv(envPrefix+name) != "" {
-			shadowed = append(shadowed, legacyPrefix+name)
-		} else {
-			used = append(used, legacyPrefix+name)
+		if found != "" && value != found {
+			return "", fmt.Errorf("%s%s, %s%s und %s%s (oder deren _FILE-Varianten) haben unterschiedliche Werte; nur %s%s verwenden oder die Werte angleichen", envPrefix, name, legacyPrefixes[0], name, legacyPrefixes[1], name, envPrefix, name)
+		}
+		if found == "" {
+			found = value
+		}
+	}
+	return found, nil
+}
+
+// LegacyEnv lists the PASTER_ and TRANSFER_ settings in use and those shadowed
+// because a setting with higher priority wins. Callers only log the names.
+func LegacyEnv() (used, shadowed []string) {
+	for _, name := range []string{"ADDR", "DATA_DIR", "PASSPHRASE", "PASSPHRASE_FILE", "MAX_FILE_SIZE", "CLEANUP_INTERVAL", "UPLOAD_TIMEOUT", "MCP_TOKEN", "MCP_TOKEN_FILE", "MCP_ADDR", "MCP_MAX_BYTES", "MCP_MAX_BODY_BYTES", "MCP_READONLY", "MCP_RATE_LIMIT", "MCP_HOSTS"} {
+		winner := false
+		for _, prefix := range prefixes {
+			if os.Getenv(prefix+name) == "" {
+				continue
+			}
+			switch {
+			case prefix == envPrefix:
+				winner = true
+			case winner:
+				shadowed = append(shadowed, prefix+name)
+			default:
+				used = append(used, prefix+name)
+				winner = true
+			}
 		}
 	}
 	return used, shadowed
@@ -152,8 +166,8 @@ func Load() (Config, error) {
 		MCPAddr:         env("MCP_ADDR", ":8102"),
 		MCPMaxBytes:     DefaultMCPMaxBytes,
 		MCPMaxBodyBytes: DefaultMCPMaxBodyBytes,
-		// "transfer" stays allowed: the gateway may still use the old service name.
-		MCPHosts:         []string{"paster", "transfer", "localhost", "127.0.0.1", "::1"},
+		// "paster" and "transfer" stay allowed: the gateway may still use an earlier service name.
+		MCPHosts:         []string{"mcp-pastebin", "paster", "transfer", "localhost", "127.0.0.1", "::1"},
 		MCPRatePerMinute: 120,
 	}
 	var err error
@@ -161,7 +175,7 @@ func Load() (Config, error) {
 		return c, err
 	}
 	if c.Passphrase == "" {
-		return c, errors.New("PASTER_PASSPHRASE oder PASTER_PASSPHRASE_FILE muss gesetzt sein (alternativ die bisherigen TRANSFER_PASSPHRASE/TRANSFER_PASSPHRASE_FILE); ohne Passphrase ist kein Start möglich")
+		return c, errors.New("MCP_PASTEBIN_PASSPHRASE oder MCP_PASTEBIN_PASSPHRASE_FILE muss gesetzt sein (alternativ die bisherigen PASTER_/TRANSFER_-Namen); ohne Passphrase ist kein Start möglich")
 	}
 	if value, name := lookup("MAX_FILE_SIZE"); value != "" {
 		n, err := strconv.ParseInt(value, 10, 64)
@@ -200,7 +214,7 @@ func (c *Config) loadMCP() error {
 	}
 	if token != "" {
 		if len(token) < MinMCPTokenBytes || strings.ContainsFunc(token, func(r rune) bool { return r <= ' ' || r > '~' }) {
-			return fmt.Errorf("PASTER_MCP_TOKEN (bzw. TRANSFER_MCP_TOKEN) muss mindestens %d Zeichen lang sein und darf nur sichtbare ASCII-Zeichen enthalten (z. B. openssl rand -hex 32)", MinMCPTokenBytes)
+			return fmt.Errorf("MCP_PASTEBIN_MCP_TOKEN (bzw. PASTER_/TRANSFER_MCP_TOKEN) muss mindestens %d Zeichen lang sein und darf nur sichtbare ASCII-Zeichen enthalten (z. B. openssl rand -hex 32)", MinMCPTokenBytes)
 		}
 		c.MCPToken, c.MCPEnabled = token, true
 	}
@@ -221,7 +235,7 @@ func (c *Config) loadMCP() error {
 	// Refusing to start is safer than silently raising the limit: the gateway
 	// in front has its own limit, which only the owner can match.
 	if need := c.MCPMaxBytes + MCPBodyOverhead; c.MCPMaxBodyBytes < need {
-		return fmt.Errorf("MCP_MAX_BODY_BYTES (%d) ist zu klein für MCP_MAX_BYTES (%d): mindestens %d Bytes nötig (Text plus %d Bytes JSON-Umschlag); PASTER_MCP_MAX_BODY_BYTES anheben oder PASTER_MCP_MAX_BYTES senken (bzw. die TRANSFER_-Varianten)",
+		return fmt.Errorf("MCP_MAX_BODY_BYTES (%d) ist zu klein für MCP_MAX_BYTES (%d): mindestens %d Bytes nötig (Text plus %d Bytes JSON-Umschlag); MCP_PASTEBIN_MCP_MAX_BODY_BYTES anheben oder MCP_PASTEBIN_MCP_MAX_BYTES senken (bzw. die PASTER_/TRANSFER_-Varianten)",
 			c.MCPMaxBodyBytes, c.MCPMaxBytes, need, MCPBodyOverhead)
 	}
 	if value, name := lookup("MCP_READONLY"); value != "" {
