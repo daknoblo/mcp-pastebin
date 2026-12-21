@@ -1,4 +1,4 @@
-module github.com/daknoblo/transfer
+module github.com/daknoblo/paster
 
 go 1.27.5
 

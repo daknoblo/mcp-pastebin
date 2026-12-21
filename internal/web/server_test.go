@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/daknoblo/transfer/internal/config"
-	"github.com/daknoblo/transfer/internal/store"
+	"github.com/daknoblo/paster/internal/config"
+	"github.com/daknoblo/paster/internal/store"
 )
 
 func testServer(t *testing.T) (*store.Store, http.Handler) {
@@ -36,11 +36,23 @@ func testServer(t *testing.T) (*store.Store, http.Handler) {
 func request(t *testing.T, h http.Handler, method, path, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	r := httptest.NewRequest(method, path, strings.NewReader(body))
-	r.Header.Set("X-Transfer-Request", "1")
+	r.Header.Set("X-Paster-Request", "1")
 	r.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
 	return w
+}
+
+func TestLegacyRequestHeaderStillAccepted(t *testing.T) {
+	_, handler := testServer(t)
+	r := httptest.NewRequest("POST", "/api/entries", strings.NewReader(`{"type":"text","content":"x"}`))
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("X-Transfer-Request", "1")
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, r)
+	if w.Code == 403 {
+		t.Fatalf("legacy X-Transfer-Request header rejected: %d", w.Code)
+	}
 }
 
 func TestExactSourceRawDownloadAndHeaders(t *testing.T) {
@@ -88,7 +100,7 @@ func TestCSRFAndInvalidInputs(t *testing.T) {
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("Origin", test.origin)
 		if test.header {
-			r.Header.Set("X-Transfer-Request", "1")
+			r.Header.Set("X-Paster-Request", "1")
 		}
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, r)

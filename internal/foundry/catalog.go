@@ -9,7 +9,7 @@ import (
 // The classification follows ai-ui (internal/foundry/catalog.go): ARM leaves
 // capability metadata out or reports it incompletely for new models, so an
 // explicit profile table decides first and the capabilities are only an extra
-// hint. transfer only needs chat; everything else is listed with a reason.
+// hint. paster only needs chat; everything else is listed with a reason.
 // New models must be added to modelProfiles, as in ai-ui.
 
 type operationSet uint8

@@ -11,9 +11,9 @@ import { promisify } from "node:util";
 import test from "node:test";
 
 const exec = promisify(execFile);
-const image = process.env.TRANSFER_TEST_IMAGE || "transfer:smoke";
+const image = process.env.PASTER_TEST_IMAGE || "paster:smoke";
 const passphrase = "container-smoke-test-only-passphrase";
-const headers = { "X-Transfer-Request": "1" };
+const headers = { "X-Paster-Request": "1" };
 
 async function docker(...args) {
   const { stdout, stderr } = await exec("docker", args, { timeout: 60_000, maxBuffer: 4 << 20 });
@@ -27,7 +27,7 @@ async function chown(path, owner, recursive = false) {
 }
 
 async function bindMount() {
-  const parent = await mkdtemp(join(tmpdir(), "transfer-smoke-"));
+  const parent = await mkdtemp(join(tmpdir(), "paster-smoke-"));
   const dir = join(parent, "appdata");
   return {
     dir,
@@ -46,7 +46,7 @@ async function assertAppUser(container) {
   const rows = (await docker("top", container, "-eo", "pid,uid,gid,args")).split("\n").slice(1);
   assert.equal(rows.length, 1, `expected the app to replace container-init: ${rows}`);
   const [, uid, gid, ...args] = rows[0].trim().split(/\s+/);
-  assert.deepEqual({ uid, gid, args }, { uid: "65532", gid: "65532", args: ["/app/transfer"] });
+  assert.deepEqual({ uid, gid, args }, { uid: "65532", gid: "65532", args: ["/app/paster"] });
 }
 
 async function address(container) {
@@ -94,29 +94,44 @@ async function ready(container, base) {
 
 test("Compose has one service and requires the environment passphrase", async () => {
   const args = ["compose", "--file", "deploy/docker-compose.example.yml", "config", "--format", "json"];
+  const blank = { PASTER_PASSPHRASE: "", TRANSFER_PASSPHRASE: "", PASTER_MCP_TOKEN: "", TRANSFER_MCP_TOKEN: "" };
   await assert.rejects(exec("docker", args, {
-    env: { ...process.env, TRANSFER_PASSPHRASE: "" }, timeout: 10_000,
+    env: { ...process.env, ...blank }, timeout: 10_000,
   }), error => error.code === 1 && error.stderr.includes("in .env setzen"));
   const { stdout } = await exec("docker", args, {
-    env: { ...process.env, TRANSFER_PASSPHRASE: passphrase }, timeout: 10_000,
+    env: { ...process.env, ...blank, PASTER_PASSPHRASE: passphrase }, timeout: 10_000,
   });
   const compose = JSON.parse(stdout);
-  assert.deepEqual(Object.keys(compose.services), ["transfer"]);
+  assert.deepEqual(Object.keys(compose.services), ["paster"]);
+  assert.equal(compose.services.paster.image, "ghcr.io/daknoblo/paster:dev");
+  assert.equal(compose.services.paster.container_name, "paster");
   // MCP stays off until the owner puts a token into .env; its port is never published.
-  assert.deepEqual(compose.services.transfer.environment, {
-    TRANSFER_PASSPHRASE: passphrase, TRANSFER_MCP_TOKEN: "",
+  assert.deepEqual(compose.services.paster.environment, {
+    PASTER_PASSPHRASE: passphrase, PASTER_MCP_TOKEN: "",
     AZURE_RESOURCE_ID: "", AZURE_TENANT_ID: "", AZURE_CLIENT_ID: "", AZURE_CLIENT_SECRET: "", AZURE_ENDPOINT: "",
   });
+  // An existing .env with the old names keeps working unchanged; PASTER_* wins when both are set.
+  const legacy = JSON.parse((await exec("docker", args, {
+    env: { ...process.env, ...blank, TRANSFER_PASSPHRASE: passphrase, TRANSFER_MCP_TOKEN: "legacy-token" }, timeout: 10_000,
+  })).stdout);
+  assert.equal(legacy.services.paster.environment.PASTER_PASSPHRASE, passphrase);
+  assert.equal(legacy.services.paster.environment.PASTER_MCP_TOKEN, "legacy-token");
+  const both = JSON.parse((await exec("docker", args, {
+    env: { ...process.env, ...blank, PASTER_PASSPHRASE: passphrase, TRANSFER_PASSPHRASE: "old" }, timeout: 10_000,
+  })).stdout);
+  assert.equal(both.services.paster.environment.PASTER_PASSPHRASE, passphrase);
   assert.equal(compose.secrets, undefined);
-  assert.equal(compose.services.transfer.labels, undefined);
-  assert.equal(compose.services.transfer.stop_grace_period, undefined);
-  assert.deepEqual(compose.services.transfer.ports.map(port => ({
+  assert.equal(compose.services.paster.labels, undefined);
+  assert.equal(compose.services.paster.stop_grace_period, undefined);
+  assert.deepEqual(compose.services.paster.ports.map(port => ({
     host_ip: port.host_ip, published: port.published, target: port.target,
   })), [{ host_ip: "127.0.0.1", published: "8101", target: 8080 }]);
-  assert.deepEqual(compose.services.transfer.volumes.map(volume => ({
+  assert.deepEqual(compose.services.paster.volumes.map(volume => ({
     type: volume.type, source: volume.source, target: volume.target,
   })), [{ type: "bind", source: resolve("deploy/appdata"), target: "/appdata" }]);
-  assert.deepEqual(Object.keys(compose.services.transfer.networks), ["docker_global"]);
+  // The gateway may keep using the old service name.
+  assert.deepEqual(Object.keys(compose.services.paster.networks), ["docker_global"]);
+  assert.deepEqual(compose.services.paster.networks.docker_global.aliases, ["transfer"]);
   assert.equal(compose.networks.docker_global.external, true);
   assert.equal(compose.networks.docker_global.name, "docker_global");
 });
@@ -259,11 +274,11 @@ for (const [storage, readOnly] of [["bind", false], ["bind", true], ["named", fa
       const logs = await docker("logs", name);
       assert.equal(stopped.State.ExitCode, 0, `unclean shutdown: ${logs}`);
       const records = logs.split("\n").map(line => JSON.parse(line));
-      assert.ok(records.some(line => line.msg === "Transfer beendet"), `database close not confirmed: ${logs}`);
+      assert.ok(records.some(line => line.msg === "Paster beendet"), `database close not confirmed: ${logs}`);
       if (interrupted) {
         assert.ok(records.some(line => line.msg.includes("nach 5s abgebrochen")), `upload did not reach shutdown deadline: ${logs}`);
       }
-      const startup = records.find(line => line.msg === "Transfer gestartet");
+      const startup = records.find(line => line.msg === "Paster gestartet");
       const offset = new Intl.DateTimeFormat("en", {
         timeZone: "Europe/Berlin", timeZoneName: "longOffset",
       }).formatToParts(new Date(startup.time)).find(part => part.type === "timeZoneName").value.replace("GMT", "");
@@ -413,6 +428,96 @@ test("agent flow: MCP tools and upload_file into a group", { timeout: 180_000 },
     assert.ok(logs.includes("TRANSFER_AGENT_UPLOAD_URL"), logs);
     await docker("stop", name);
     assert.equal((await inspect(name)).State.ExitCode, 0);
+  } finally {
+    await docker("rm", "--force", name);
+  }
+});
+
+// Set PASTER_TEST_LEGACY_IMAGE to a build from before the rename to exercise the
+// real upgrade and rollback; otherwise the current image runs with the legacy settings.
+const legacyImage = process.env.PASTER_TEST_LEGACY_IMAGE || image;
+const legacyHeaders = { "X-Transfer-Request": "1" };
+
+async function runApp(imageName, env, volume, scenario) {
+  const name = `paster-smoke-${randomUUID()}`;
+  try {
+    await docker("run", "--detach", "--name", name, "--publish", "127.0.0.1::8080",
+      ...Object.entries(env).flatMap(([key, value]) => ["--env", `${key}=${value}`]),
+      "--volume", `${volume}:/appdata`, imageName);
+    const base = await address(await inspect(name));
+    await ready(name, base);
+    await scenario(base);
+    await docker("stop", name);
+    const logs = await docker("logs", name);
+    assert.equal((await inspect(name)).State.ExitCode, 0, `unclean shutdown: ${logs}`);
+    return logs;
+  } finally {
+    await docker("rm", "--force", name);
+  }
+}
+
+test("upgrade and rollback keep data readable, editable and downloadable on the same volume", { timeout: 180_000 }, async () => {
+  const volume = `paster-smoke-${randomUUID()}-data`;
+  const source = "\ufeffAltbestand\r\n\tbyte-genau  \n";
+  const edited = "Bearbeitet nach dem Umstieg\n";
+  const data = Buffer.from(randomBytes(4096));
+  let id;
+  let fileId;
+  const send = (base, path, method, body) => request(base, path, method, body && JSON.stringify(body), {
+    ...legacyHeaders, ...(body ? { "Content-Type": "application/json" } : {}),
+  });
+  const raw = async (base, entry) => Buffer.from(await (await send(base, `/raw/${entry}`)).arrayBuffer()).toString("utf8");
+  const download = async base => Buffer.from(await (await send(base, `/api/entries/${id}/files/${fileId}/download`)).arrayBuffer());
+  await docker("volume", "create", volume);
+  try {
+    const legacy = { TRANSFER_PASSPHRASE: passphrase };
+    await runApp(legacyImage, legacy, volume, async base => {
+      id = (await (await send(base, "/api/entries", "POST", { type: "code", content: source, title: "Altbestand" })).json()).id;
+      const file = await (await send(base, `/api/entries/${id}/files`, "POST", { name: "alt.bin", size: data.length })).json();
+      fileId = file.id;
+      const path = `/api/entries/${id}/files/${fileId}`;
+      await request(base, path, "PUT", data, { ...legacyHeaders, "Upload-Offset": "0", "Content-Type": "application/octet-stream" });
+      await send(base, `${path}/complete`, "POST", {});
+    });
+    // Upgrade: PASTER_* variables, same volume, no renaming of anything inside it.
+    const logs = await runApp(image, { PASTER_PASSPHRASE: passphrase }, volume, async base => {
+      assert.equal(await raw(base, id), source);
+      assert.deepEqual(await download(base), data);
+      await json(base, "/api/entries", { type: "text", content: "neu" });
+      await request(base, `/api/entries/${id}`, "PUT", JSON.stringify({ type: "text", content: edited, title: "Bearbeitet" }), {
+        "Content-Type": "application/json",
+      });
+      assert.equal(await raw(base, id), edited);
+      assert.deepEqual(await download(base), data);
+    });
+    assert.ok(!logs.includes(passphrase), "log contains the passphrase");
+    // Rollback to the bisherige Konfiguration: edits made after the upgrade must be there.
+    await runApp(legacyImage, legacy, volume, async base => {
+      assert.equal(await raw(base, id), edited);
+      assert.deepEqual(await download(base), data);
+      assert.equal((await (await send(base, "/api/entries")).json()).entries.length, 2);
+    });
+    // The legacy variables keep working on the new image and say so in the log.
+    const legacyLogs = await runApp(image, legacy, volume, async base => {
+      assert.equal(await raw(base, id), edited);
+    });
+    assert.ok(legacyLogs.includes("TRANSFER_PASSPHRASE"), legacyLogs);
+    assert.ok(!legacyLogs.includes(passphrase), "log contains the passphrase");
+  } finally {
+    await docker("volume", "rm", "--force", volume);
+  }
+});
+
+test("differing PASTER_ and TRANSFER_ secrets refuse to start and are never logged", { timeout: 60_000 }, async () => {
+  const name = `paster-smoke-${randomUUID()}`;
+  const other = "andere-passphrase-nur-fuer-den-test";
+  try {
+    await docker("run", "--detach", "--name", name, "--env", `PASTER_PASSPHRASE=${passphrase}`,
+      "--env", `TRANSFER_PASSPHRASE=${other}`, image);
+    assert.equal(await docker("wait", name), "1");
+    const logs = await docker("logs", name);
+    assert.ok(logs.includes("unterschiedliche Werte"), logs);
+    assert.ok(!logs.includes(passphrase) && !logs.includes(other), "log contains a passphrase");
   } finally {
     await docker("rm", "--force", name);
   }
