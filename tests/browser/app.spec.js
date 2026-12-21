@@ -35,7 +35,7 @@ test("code import, raw output, clipboard and multi-delete preserve the source", 
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(source);
   await expect(page.locator(".chroma .ln").first()).toBeVisible();
   await request.post("/api/entries", {
-    headers: { "X-Transfer-Request": "1" },
+    headers: { "X-Paster-Request": "1" },
     data: { type: "text", content: "zweiter Eintrag" },
   });
   await page.locator(".back-link").click();
@@ -128,11 +128,11 @@ test("multiple files upload, download and resume an interrupted browser session"
   // before selecting the same original browser File to send only the tail.
   const original = Buffer.alloc(50 * 1024 * 1024 + 8, 0x61);
   const file = await (await request.post(`/api/entries/${id}/files`, {
-    headers: { "X-Transfer-Request": "1" },
+    headers: { "X-Paster-Request": "1" },
     data: { name: "fortsetzen.bin", size: original.length, last_modified: 123 },
   })).json();
   const first = await request.put(`/api/entries/${id}/files/${file.id}`, {
-    headers: { "X-Transfer-Request": "1", "Upload-Offset": "0", "Content-Type": "application/octet-stream" },
+    headers: { "X-Paster-Request": "1", "Upload-Offset": "0", "Content-Type": "application/octet-stream" },
     data: original.subarray(0, 50 * 1024 * 1024),
   });
   expect(first.status()).toBe(200);
@@ -157,7 +157,7 @@ test("multiple files upload, download and resume an interrupted browser session"
   expect(await downloaded.body()).toEqual(original);
 });
 
-const json = { "X-Transfer-Request": "1" };
+const json = { "X-Paster-Request": "1" };
 async function api(request, method, path, data) {
   const response = await request.fetch(path, { method, headers: json, data });
   expect(response.ok(), `${method} ${path}`).toBeTruthy();
@@ -569,7 +569,7 @@ test("AI title falls back silently to the first meaningful line when the endpoin
 
 test("footer shows the build version", async ({ page }) => {
   await page.goto("/");
-  await expect(page.locator("footer")).toContainText(/transfer (v\d+\.\d+\.\d+|dev|latest)/);
+  await expect(page.locator("footer")).toContainText(/paster (v\d+\.\d+\.\d+|dev|latest)/);
 });
 
 test("format detection: prose, Markdown and code are recognised, HTML paste becomes rich text, a manual choice wins", async ({ page, request }) => {
@@ -817,7 +817,7 @@ async function clipboardImage(page) {
   return result;
 }
 function saveImage(image, name) {
-  if (process.env.TRANSFER_IMAGE_DIR) writeFileSync(join(process.env.TRANSFER_IMAGE_DIR, name), Buffer.from(image.base64, "base64"));
+  if (process.env.PASTER_IMAGE_DIR) writeFileSync(join(process.env.PASTER_IMAGE_DIR, name), Buffer.from(image.base64, "base64"));
 }
 
 test("copy as image: code with line numbers becomes a PNG in the clipboard at the displayed size", async ({ page, context, request }) => {

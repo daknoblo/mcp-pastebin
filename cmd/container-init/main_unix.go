@@ -73,7 +73,11 @@ func main() {
 		probe := len(os.Args) == 2 && (os.Args[1] == "-healthcheck" || os.Args[1] == "-version")
 		// Probes must not walk or change the live server's data directory.
 		if !probe {
-			dir := os.Getenv("TRANSFER_DATA_DIR")
+			// Same precedence as the app: PASTER_DATA_DIR, then the legacy TRANSFER_DATA_DIR.
+			dir := os.Getenv("PASTER_DATA_DIR")
+			if dir == "" {
+				dir = os.Getenv("TRANSFER_DATA_DIR")
+			}
 			if dir == "" {
 				dir = "/appdata"
 			}
@@ -92,5 +96,5 @@ func main() {
 		}
 	}
 	syscall.Umask(0o077)
-	log.Fatal(syscall.Exec("/app/transfer", append([]string{"/app/transfer"}, os.Args[1:]...), os.Environ()))
+	log.Fatal(syscall.Exec("/app/paster", append([]string{"/app/paster"}, os.Args[1:]...), os.Environ()))
 }

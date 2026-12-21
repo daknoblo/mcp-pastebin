@@ -11,6 +11,69 @@ func cleanEnv(t *testing.T) {
 	t.Helper()
 	for _, k := range []string{"ADDR", "DATA_DIR", "PASSPHRASE", "PASSPHRASE_FILE", "MAX_FILE_SIZE", "CLEANUP_INTERVAL", "UPLOAD_TIMEOUT", "MCP_TOKEN", "MCP_TOKEN_FILE", "MCP_ADDR", "MCP_MAX_BYTES", "MCP_MAX_BODY_BYTES", "MCP_READONLY", "MCP_RATE_LIMIT", "MCP_HOSTS"} {
 		t.Setenv("TRANSFER_"+k, "")
+		t.Setenv("PASTER_"+k, "")
+	}
+}
+
+// The older tests below use the legacy TRANSFER_ names on purpose: existing
+// installations must keep working without any reconfiguration.
+func TestPasterVariablesAndLegacyFallback(t *testing.T) {
+	cleanEnv(t)
+	t.Setenv("PASTER_PASSPHRASE", "neu")
+	t.Setenv("PASTER_ADDR", "127.0.0.1:9000")
+	t.Setenv("TRANSFER_ADDR", "127.0.0.1:9999")
+	t.Setenv("TRANSFER_DATA_DIR", "/legacy")
+	t.Setenv("PASTER_MCP_READONLY", "bogus")
+	c, err := Load()
+	if err == nil || !strings.Contains(err.Error(), "PASTER_MCP_READONLY") {
+		t.Fatalf("error must name the variable in use: %v", err)
+	}
+	t.Setenv("PASTER_MCP_READONLY", "1")
+	c, err = Load()
+	if err != nil || c.Passphrase != "neu" || c.Addr != "127.0.0.1:9000" || c.DataDir != "/legacy" || !c.MCPReadOnly {
+		t.Fatalf("PASTER_ must win, TRANSFER_ must fill the gaps: %#v, %v", c, err)
+	}
+	used, shadowed := LegacyEnv()
+	if strings.Join(used, ",") != "TRANSFER_DATA_DIR" || strings.Join(shadowed, ",") != "TRANSFER_ADDR" {
+		t.Fatalf("legacy report: used %v, shadowed %v", used, shadowed)
+	}
+	if strings.Join(c.MCPHosts, ",") != "paster,transfer,localhost,127.0.0.1,::1" {
+		t.Fatalf("both service names must stay allowed: %v", c.MCPHosts)
+	}
+}
+
+func TestConflictingSecretsRefuseStartWithoutLeakingThem(t *testing.T) {
+	cleanEnv(t)
+	token := strings.Repeat("a", 32)
+	t.Setenv("PASTER_PASSPHRASE", "same-pass-123")
+	t.Setenv("TRANSFER_PASSPHRASE", "same-pass-123")
+	t.Setenv("PASTER_MCP_TOKEN", token)
+	t.Setenv("TRANSFER_MCP_TOKEN", token)
+	if c, err := Load(); err != nil || c.Passphrase != "same-pass-123" || c.MCPToken != token {
+		t.Fatalf("identical values must be accepted: %v", err)
+	}
+	other := strings.Repeat("b", 32)
+	for name, value := range map[string]string{"TRANSFER_PASSPHRASE": "anders-geheim", "TRANSFER_MCP_TOKEN": other} {
+		t.Setenv(name, value)
+		_, err := Load()
+		if err == nil || !strings.Contains(err.Error(), "unterschiedliche Werte") || strings.Contains(err.Error(), value) ||
+			strings.Contains(err.Error(), "same-pass-123") || strings.Contains(err.Error(), token) {
+			t.Fatalf("%s: conflict must refuse start without printing secrets: %v", name, err)
+		}
+		t.Setenv(name, map[string]string{"TRANSFER_PASSPHRASE": "same-pass-123", "TRANSFER_MCP_TOKEN": token}[name])
+	}
+	path := filepath.Join(t.TempDir(), "secret")
+	if err := os.WriteFile(path, []byte("datei-geheimnis\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PASTER_PASSPHRASE", "")
+	t.Setenv("PASTER_PASSPHRASE_FILE", path)
+	if _, err := Load(); err == nil {
+		t.Fatal("file value differing from the legacy variable accepted")
+	}
+	t.Setenv("TRANSFER_PASSPHRASE", "datei-geheimnis")
+	if c, err := Load(); err != nil || c.Passphrase != "datei-geheimnis" {
+		t.Fatalf("equal file and legacy values: %v", err)
 	}
 }
 
@@ -131,7 +194,7 @@ func TestMCPBodyLimitMustFitTheTextLimit(t *testing.T) {
 	cleanEnv(t)
 	t.Setenv("TRANSFER_PASSPHRASE", "x")
 	t.Setenv("TRANSFER_MCP_MAX_BYTES", "16777216")
-	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "TRANSFER_MCP_MAX_BODY_BYTES") {
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "MCP_MAX_BODY_BYTES") {
 		t.Fatalf("16 MiB text with the 8 MiB default body limit: %v", err)
 	}
 	t.Setenv("TRANSFER_MCP_MAX_BODY_BYTES", "16777216")

@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/daknoblo/transfer/internal/ai"
-	"github.com/daknoblo/transfer/internal/foundry"
+	"github.com/daknoblo/paster/internal/ai"
+	"github.com/daknoblo/paster/internal/foundry"
 )
 
 const aiSettingName = "ai"
@@ -351,7 +351,7 @@ func (s *Server) putFoundryAI(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, 400, "Ungültiger Deployment- oder Kontoname", nil)
 		return
 	case in.Enabled && deployment == "":
-		s.fail(w, r, 400, "Bitte ein Deployment auswählen. Mit „Deployments aktualisieren“ lädt Transfer die Liste aus Azure.", nil)
+		s.fail(w, r, 400, "Bitte ein Deployment auswählen. Mit „Deployments aktualisieren“ lädt Paster die Liste aus Azure.", nil)
 		return
 	case in.Enabled:
 		found, status, message := s.selectDeployment(r.Context(), account, deployment)

@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/daknoblo/transfer/internal/config"
-	"github.com/daknoblo/transfer/internal/store"
+	"github.com/daknoblo/paster/internal/config"
+	"github.com/daknoblo/paster/internal/store"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -53,7 +53,7 @@ func baseConfig() config.Config {
 	return config.Config{
 		MaxFileSize: config.DefaultMaxFileSize, MCPEnabled: true, MCPToken: testToken, MCPMaxBytes: config.DefaultMCPMaxBytes,
 		MCPMaxBodyBytes: config.DefaultMCPMaxBodyBytes,
-		MCPHosts:        []string{"transfer", "localhost", "127.0.0.1", "::1"}, MCPRatePerMinute: 1000,
+		MCPHosts:        []string{"paster", "transfer", "localhost", "127.0.0.1", "::1"}, MCPRatePerMinute: 1000,
 	}
 }
 
@@ -223,12 +223,13 @@ func TestHostAndOriginChecks(t *testing.T) {
 		host, origin string
 		want         int
 	}{
-		"allowed host with port": {"transfer:8102", "", 200},
+		"allowed host with port": {"paster:8102", "", 200},
+		"legacy service name":    {"transfer:8102", "", 200},
 		"localhost":              {"localhost:8102", "", 200},
 		"other host":             {"evil.example", "", 403},
 		"other host with port":   {"evil.example:8102", "", 403},
-		"browser origin":         {"transfer:8102", "https://evil.example", 403},
-		"allowed origin":         {"transfer:8102", "http://localhost:3000", 200},
+		"browser origin":         {"paster:8102", "https://evil.example", 403},
+		"allowed origin":         {"paster:8102", "http://localhost:3000", 200},
 	} {
 		r := httptest.NewRequest("POST", "/mcp", strings.NewReader(listRequest))
 		r.Host = tc.host
@@ -294,10 +295,10 @@ func TestToolsAndAnnotations(t *testing.T) {
 	for _, name := range []string{"search", "list", "list_groups", "get", "get_file", "create", "upload_file"} {
 		tool, ok := tools[name]
 		if !ok {
-			t.Errorf("tool %q missing (the gateway adds the transfer_ prefix)", name)
+			t.Errorf("tool %q missing (the gateway adds the paster_ prefix)", name)
 			continue
 		}
-		if strings.HasPrefix(name, "transfer_") || tool.Description == "" {
+		if strings.HasPrefix(name, "paster_") || strings.HasPrefix(name, "transfer_") || tool.Description == "" {
 			t.Errorf("tool %q: bad name or no description", name)
 		}
 		if reads := name != "create" && name != "upload_file"; tool.Annotations == nil || tool.Annotations.ReadOnlyHint != reads {

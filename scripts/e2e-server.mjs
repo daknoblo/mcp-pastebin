@@ -3,14 +3,16 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const dir = mkdtempSync(join(tmpdir(), "transfer-e2e-"));
-const server = spawn("./bin/transfer", [], {
+const dir = mkdtempSync(join(tmpdir(), "paster-e2e-"));
+const server = spawn("./bin/paster", [], {
   stdio: "inherit",
   env: {
     ...process.env,
-    TRANSFER_ADDR: `127.0.0.1:${process.env.TRANSFER_TEST_PORT}`,
-    TRANSFER_DATA_DIR: dir,
-    TRANSFER_PASSPHRASE: "ephemeral browser test only",
+    PASTER_ADDR: `127.0.0.1:${process.env.PASTER_TEST_PORT}`,
+    PASTER_DATA_DIR: dir,
+    PASTER_PASSPHRASE: "ephemeral browser test only",
+    PASTER_PASSPHRASE_FILE: "",
+    TRANSFER_PASSPHRASE: "",
     TRANSFER_PASSPHRASE_FILE: "",
   },
 });

@@ -1,11 +1,11 @@
-# transfer
+# paster
 
 [![CI](https://github.com/daknoblo/transfer/actions/workflows/ci.yml/badge.svg)](https://github.com/daknoblo/transfer/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/daknoblo/transfer/actions/workflows/codeql.yml/badge.svg)](https://github.com/daknoblo/transfer/actions/workflows/codeql.yml)
 [![Go](https://img.shields.io/github/go-mod/go-version/daknoblo/transfer)](go.mod)
-[![GHCR](https://img.shields.io/badge/ghcr.io-transfer-blue?logo=docker)](https://github.com/daknoblo/transfer/pkgs/container/transfer)
+[![GHCR](https://img.shields.io/badge/ghcr.io-paster-blue?logo=docker)](https://github.com/users/daknoblo/packages/container/package/paster)
 
-**transfer** is a private, self-hosted pastebin and file drop for one person.
+**paster** (formerly *transfer*) is a private, self-hosted pastebin and file drop for one person.
 It is a pure-Go, single-binary application with an entirely German interface,
 designed for Docker behind an **HTTPS reverse proxy and Cloudflare Access**.
 
@@ -94,7 +94,7 @@ designed for Docker behind an **HTTPS reverse proxy and Cloudflare Access**.
   (`<time datetime title aria-label>`) and the text refreshes every minute without
   reloading. The detail view keeps the absolute date.
 - **AI title suggestions** (optional): paste text or read a text file and
-  transfer proposes a short German title. Either pin an Azure AI Foundry
+  paster proposes a short German title. Either pin an Azure AI Foundry
   resource with a service principal through `AZURE_*` variables (like ai-ui; the
   settings page lists the deployments of all OpenAI/AIServices accounts in the
   resource group of `AZURE_RESOURCE_ID`) or configure an
@@ -123,22 +123,23 @@ Go 1.27.5 or newer is sufficient; the compiled browser assets are committed.
 Use a private localhost listener, not a public interface:
 
 ```bash
-go build -o bin/transfer ./cmd/transfer
-read -rs -p "Passphrase: " TRANSFER_PASSPHRASE; echo
-export TRANSFER_PASSPHRASE
-TRANSFER_ADDR=127.0.0.1:8080 TRANSFER_DATA_DIR=./data ./bin/transfer
+go build -o bin/paster ./cmd/paster
+read -rs -p "Passphrase: " PASTER_PASSPHRASE; echo
+export PASTER_PASSPHRASE
+PASTER_ADDR=127.0.0.1:8080 PASTER_DATA_DIR=./data ./bin/paster
 ```
 
 Open <http://localhost:8080>. Clipboard APIs work on localhost; elsewhere HTTPS
 is required. On shells without `read -p`, set the secret with your shell's
-equivalent or use `TRANSFER_PASSPHRASE_FILE`.
+equivalent or use `PASTER_PASSPHRASE_FILE`. The former `TRANSFER_*` variables
+still work (see [Upgrading from transfer](#upgrading-from-transfer)).
 
 ## Docker
 
 ```bash
 cp deploy/docker-compose.example.yml compose.yml
 umask 077
-printf 'TRANSFER_PASSPHRASE=%s\n' "$(openssl rand -base64 48)" > .env
+printf 'PASTER_PASSPHRASE=%s\n' "$(openssl rand -base64 48)" > .env
 chmod 0600 .env
 docker network inspect docker_global >/dev/null 2>&1 || docker network create docker_global
 ```
@@ -147,12 +148,12 @@ For a new deployment only: back up the passphrase separately; never replace
 an existing passphrase. **Enable Cloudflare Access and protect the origin first.**
 The Compose example binds the host port only to `127.0.0.1:8101`; a same-host
 proxy/tunnel can use that address. A containerized reverse proxy on the external
-`docker_global` network reaches `transfer:8080`. Use an existing network or create
+`docker_global` network reaches `paster:8080` (the old name `transfer` stays as a network alias). Use an existing network or create
 it once as above, and attach your proxy to it. Then run:
 
 ```bash
 docker compose up -d
-docker compose logs -f transfer
+docker compose logs -f paster
 ```
 
 Only the passphrase is required in `.env`. **No manual directory creation or
@@ -162,8 +163,8 @@ the data directory and its contents, then clears supplementary groups, drops
 to UID/GID 65532 and replaces itself with the app. Directories use mode 0700,
 files 0600; symlinks, hard links and special files are rejected.
 The app never serves as root. An explicit nonroot `user:` skips preparation
-and requires an already writable mount. The image sets port 8080, `/appdata`, `TZ=Europe/Berlin` with
-timezone data and temporary-directory fallbacks under `/appdata`.
+and requires an already writable mount. The image sets `TZ=Europe/Berlin` with
+timezone data and temporary-directory fallbacks under `/appdata`; port 8080 and `/appdata` are app defaults.
 The app defaults to 5 GiB per file,
 15-minute upload reads and one-minute cleanup. It also works with a read-only
 root, without a `/tmp` tmpfs. Shutdown allows active requests five seconds,
@@ -172,13 +173,33 @@ database within Docker's default ten-second stop window. Interrupted uploads
 remain resumable; no `stop_grace_period` override is needed.
 See the [image/app defaults](docs/configuration.md).
 
-Images are published to `ghcr.io/daknoblo/transfer`: `latest` from `main`, `dev`
-from `develop`, version tags (`X.Y.Z`, `X.Y`, also accepting `vX.Y.Z` Git tags)
-and immutable `sha-…`/`sha-dev-…` build tags. Production should pin a release
-or digest. Linux amd64 and arm64 are supported.
+Development builds are published from `develop` to `ghcr.io/daknoblo/paster:dev`
+(plus immutable `sha-dev-…` tags). The stable package `ghcr.io/daknoblo/transfer`
+(`latest` from `main`, version tags `X.Y.Z`, `X.Y`, also accepting `vX.Y.Z` Git
+tags, immutable `sha-…` tags) is unchanged until the owner approves the move to
+`paster`. Production should pin a release or digest. Linux amd64 and arm64 are supported.
 
 See [installation](docs/installation.md) for Cloudflare/origin protection,
 proxy body limits/timeouts, optional passphrase-file permissions, updates and backups.
+
+## Upgrading from transfer
+
+The rename keeps existing installations working; nothing inside `./appdata` is
+renamed or migrated (`transfer.db`, `vault.json`, `blobs/` and the encryption
+format stay as they are), so encrypted data, links and uploads survive in place.
+
+- `TRANSFER_*` variables (including `TRANSFER_PASSPHRASE` and `TRANSFER_MCP_TOKEN`) still work.
+  `PASTER_*` wins when both are set; secrets (passphrase, MCP token) set to
+  **different** values under both names refuse startup, without printing them.
+  The log lists legacy names in use.
+- The old Compose file works with the new image after changing only the image reference (service `transfer`, container
+  `transfer`, `.env` untouched); the gateway keeps reaching `http://transfer:8102/mcp`. The new example
+  Compose uses service/container `paster` plus the network alias `transfer`, so both
+  `http://paster:8102/mcp` and `http://transfer:8102/mcp` work, and reads an old `.env` as is.
+- MCP tool names come from the gateway backend name: backend `transfer` gives
+  `transfer_search`, backend `paster` gives `paster_search`. Paster adds no prefix itself.
+
+Step-by-step switch and rollback: [docs/installation.md](docs/installation.md#upgrading-from-transfer).
 
 ## KI-Titel
 
@@ -187,9 +208,9 @@ Es gibt zwei Modi:
 
 **Foundry-Modus (Service Principal, wie ai-ui).** Gesetzt wird `AZURE_RESOURCE_ID` plus
 `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` und `AZURE_CLIENT_SECRET` (optional `AZURE_ENDPOINT`, `…/openai/v1`,
-als Festlegung statt Ermittlung). transfer holt per Client-Credentials ein Token (kein Azure-CLI, kein SDK),
+als Festlegung statt Ermittlung). paster holt per Client-Credentials ein Token (kein Azure-CLI, kein SDK),
 liest Endpunkte und Deployments aus den ARM-Metadaten und ruft den Chat mit dem Token auf.
-`AZURE_RESOURCE_ID` ist der **Anker**; zusätzlich findet transfer wie ai-ui über die ARM-Liste „Accounts – List By
+`AZURE_RESOURCE_ID` ist der **Anker**; zusätzlich findet paster wie ai-ui über die ARM-Liste „Accounts – List By
 Resource Group“ alle **OpenAI-/AIServices-Konten derselben Ressourcengruppe** (andere Arten wie Document
 Intelligence werden ignoriert). So funktionieren Deployments in anderen Ressourcen oder Regionen ohne
 Umkonfiguration; es gibt keine neue Variable. Jedes Konto hat seinen eigenen Endpunkt, gelesen wird mit höchstens
@@ -211,7 +232,7 @@ Welche Deployments wählbar sind, entscheidet wie in ai-ui eine **Profil-Tabelle
 liefert; die ARM-Capabilities sind nur ein Zusatzhinweis (`chatCompletion=false` sperrt, `chatCompletion=true`
 macht ein unbekanntes Modell auf einem bekannten Format wählbar). Nicht wählbare Deployments (Embedding, Bild,
 Audio/Realtime, Pro/Codex, Anthropic, Batch, unbekannte Modelle) stehen in der Auswahl darunter ausgegraut mit
-Grund. Modelle der Familien GPT-6 (Astra), GPT-5.5 und GPT-5.6 spricht transfer für Titel und „Verbindung
+Grund. Modelle der Familien GPT-6 (Astra), GPT-5.5 und GPT-5.6 spricht paster für Titel und „Verbindung
 testen“ über die **Responses-API** an (niedrigste Reasoning-Stufe, kurze Ausgabe), alle anderen über Chat
 Completions. **Ein neues Modell muss wie in ai-ui in `modelProfiles` eingetragen werden** (und bei Responses-Pflicht
 in `UsesResponses`), sonst erscheint es mit dem Grund „unbekanntes Modell“ ausgegraut.
@@ -222,9 +243,9 @@ Einstellungen, wie bisher (Key verschlüsselt gespeichert, nie wieder angezeigt)
 Benötigte Azure-Rollen für den Service Principal:
 
 - **Reader auf der Ressourcengruppe** (ARM-Lesezugriff): listet die Konten der Gruppe auf und liest Endpunkte und
-  Deployments für „Deployments aktualisieren“. Fehlt Reader auf der Gruppe, nutzt transfer nur das Konto aus
+  Deployments für „Deployments aktualisieren“. Fehlt Reader auf der Gruppe, nutzt paster nur das Konto aus
   `AZURE_RESOURCE_ID` (dafür reicht Reader auf dem Konto) und zeigt auf der Einstellungsseite einen Hinweis;
-  zuletzt gelesene Daten bleiben erhalten. Ohne ARM-Lesezugriff kennt transfer weder Deployments noch Endpunkte
+  zuletzt gelesene Daten bleiben erhalten. Ohne ARM-Lesezugriff kennt paster weder Deployments noch Endpunkte
   (auch `AZURE_ENDPOINT` wird dagegen geprüft), und es gibt keine KI-Titel.
 - **Cognitive Services OpenAI User auf jedem genutzten Konto** (oder auf der Gruppe) für den Titel-Aufruf und
   „Verbindung testen“.
@@ -232,7 +253,7 @@ Benötigte Azure-Rollen für den Service Principal:
   Daten dieses Kontos nutzbar; ein Hinweis nennt das Konto. Rollenzuweisungen brauchen einige Minuten.
 
 Derselbe Service Principal wie für ai-ui kann verwendet werden; die Rollen müssen dann zusätzlich auf der
-Ressourcengruppe bzw. den Konten zugewiesen sein, die transfer nutzt (nur Lesen und Chat, transfer vergibt nie Rollen
+Ressourcengruppe bzw. den Konten zugewiesen sein, die paster nutzt (nur Lesen und Chat, paster vergibt nie Rollen
 und ändert nichts in Azure). Anlegen wie in ai-ui: `az ad sp create-for-rbac --role 'Cognitive Services OpenAI User' --scopes <Gruppen-ID>`,
 danach zusätzlich `az role assignment create --role Reader --assignee <appId> --scope <Gruppen-ID>`.
 Das Secret läuft ab (bei ai-ui standardmäßig nach einem Jahr); vor Ablauf ein neues Secret in `.env` eintragen.
@@ -242,19 +263,21 @@ bei Zeitüberschreitung (10 s) oder Fehlern wird lokal aus der ersten sinnvollen
 
 ## MCP für Agenten
 
-Mit `TRANSFER_MCP_TOKEN` (mindestens 32 Zeichen) startet transfer einen **zweiten, nicht
+Mit `PASTER_MCP_TOKEN` (mindestens 32 Zeichen; das bisherige `TRANSFER_MCP_TOKEN` gilt weiter) startet paster einen **zweiten, nicht
 veröffentlichten Listener** (`:8102`, Pfad `/mcp`, zustandslos, offizielles Go-SDK). Das
-[mcp-gateway](https://github.com/daknoblo/mcp-gateway) trägt es als Backend `transfer` ein
-(`http://transfer:8102/mcp`, Token = `TRANSFER_MCP_TOKEN`); Clients sehen die Tools als
-`transfer_search`, `transfer_list`, `transfer_list_groups`, `transfer_get`, `transfer_get_file`,
-`transfer_create` und `transfer_upload_file`. Ohne Token ist MCP aus.
+[mcp-gateway](https://github.com/daknoblo/mcp-gateway) trägt es als Backend `paster` ein
+(`http://paster:8102/mcp`, Token = `PASTER_MCP_TOKEN`); Clients sehen die Tools als
+`paster_search`, `paster_list`, `paster_list_groups`, `paster_get`, `paster_get_file`,
+`paster_create` und `paster_upload_file`. Der Präfix kommt allein aus dem Backend-Namen im Gateway: Bis zur
+Umstellung bleibt das Backend `transfer` (`http://transfer:8102/mcp`, Tools `transfer_*`) gültig, der Dienst ist
+unter beiden Namen erreichbar. Ohne Token ist MCP aus.
 
 - Agenten dürfen **lesen und anlegen**, nie löschen oder ändern; alle Agenten sehen alle Einträge.
-- Text bis 4 MiB (`TRANSFER_MCP_MAX_BYTES`, 1 Mio. Token Kontext ≈ 4 MB Text, Maximum 16 MiB); **Inhalte gehen im Klartext in den Modell-Kontext**
+- Text bis 4 MiB (`PASTER_MCP_MAX_BYTES`, 1 Mio. Token Kontext ≈ 4 MB Text, Maximum 16 MiB); **Inhalte gehen im Klartext in den Modell-Kontext**
   und in die Protokolle des Clients.
-- Dateien bis ca. 5,95 MiB (abgeleitet aus `TRANSFER_MCP_MAX_BODY_BYTES`, Standard 8 MiB wie im Gateway) lädt `transfer_upload_file` direkt hoch (Text oder base64 im Aufruf); das Ausgabelimit des Modells begrenzt zusätzlich.
+- Dateien bis ca. 5,95 MiB (abgeleitet aus `PASTER_MCP_MAX_BODY_BYTES`, Standard 8 MiB wie im Gateway) lädt `paster_upload_file` direkt hoch (Text oder base64 im Aufruf); das Ausgabelimit des Modells begrenzt zusätzlich.
   Einen Upload per Skript gibt es nicht mehr: Größere Dateien lädt der Owner selbst über die Weboberfläche hoch, der Agent sagt ihm das.
-- Compose braucht nur `TRANSFER_MCP_TOKEN` in der `.env`; Port 8102 bleibt unveröffentlicht.
+- Compose braucht nur `PASTER_MCP_TOKEN` in der `.env`; Port 8102 bleibt unveröffentlicht.
 
 Alle Tools, Limits, Sicherheitsmodell, Gateway-Eintrag und Owner-Schritte: [docs/mcp.md](docs/mcp.md).
 
@@ -266,7 +289,7 @@ npm run build                  # rebuild committed CodeMirror/DOMPurify bundle
 make check                     # gofmt check, vet, race tests, JS tests, static build
 npx playwright install chromium
 npm run test:e2e               # actual browser: clipboard, uploads, resume, CSP
-docker build -t transfer:smoke .
+docker build -t paster:smoke .
 node --test scripts/container-smoke.test.mjs # bind/named volumes, permissions, stop/resume, read-only root
 ```
 

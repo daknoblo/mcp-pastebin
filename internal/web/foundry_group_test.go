@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/daknoblo/transfer/internal/config"
-	"github.com/daknoblo/transfer/internal/foundry"
-	"github.com/daknoblo/transfer/internal/store"
+	"github.com/daknoblo/paster/internal/config"
+	"github.com/daknoblo/paster/internal/foundry"
+	"github.com/daknoblo/paster/internal/store"
 )
 
 const groupRoot = "/subscriptions/00000000-1111-2222-3333-444444444444/resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts"

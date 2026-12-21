@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/daknoblo/transfer/internal/config"
+	"github.com/daknoblo/paster/internal/config"
 )
 
 func TestPendingEntryLifecycle(t *testing.T) {

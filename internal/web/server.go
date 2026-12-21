@@ -19,13 +19,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/daknoblo/transfer/internal/ai"
-	"github.com/daknoblo/transfer/internal/config"
-	"github.com/daknoblo/transfer/internal/detect"
-	"github.com/daknoblo/transfer/internal/foundry"
-	"github.com/daknoblo/transfer/internal/render"
-	"github.com/daknoblo/transfer/internal/store"
-	"github.com/daknoblo/transfer/internal/version"
+	"github.com/daknoblo/paster/internal/ai"
+	"github.com/daknoblo/paster/internal/config"
+	"github.com/daknoblo/paster/internal/detect"
+	"github.com/daknoblo/paster/internal/foundry"
+	"github.com/daknoblo/paster/internal/render"
+	"github.com/daknoblo/paster/internal/store"
+	"github.com/daknoblo/paster/internal/version"
 )
 
 //go:embed static
@@ -126,7 +126,8 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 				u, err := url.Parse(origin)
 				validOrigin = err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host == r.Host
 			}
-			if !validOrigin || r.Header.Get("Sec-Fetch-Site") == "cross-site" || r.Header.Get("X-Transfer-Request") != "1" {
+			// X-Transfer-Request is the pre-rename name of the header; clients and scripts may still send it.
+			if !validOrigin || r.Header.Get("Sec-Fetch-Site") == "cross-site" || (r.Header.Get("X-Paster-Request") != "1" && r.Header.Get("X-Transfer-Request") != "1") {
 				s.fail(w, r, http.StatusForbidden, "Anfrage wegen fehlendem Same-Origin-Schutz abgelehnt", nil)
 				return
 			}
