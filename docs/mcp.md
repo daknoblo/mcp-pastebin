@@ -72,8 +72,7 @@ abstimmen kann.
 steht in der Antwort doppelt (Text und `structuredContent`), eine 4-MiB-Antwort ist also gut 8 MiB groß; das
 Gateway begrenzt Antworten nicht. Schreibend (`create`, `upload_file`) begrenzt zusätzlich das **Ausgabelimit des
 Modells**, wie viel ein Agent am Stück schreiben kann, meist deutlich weniger als der Kontext. `search` und `list`
-liefern nur Zusammenfassungen (kein Snippet, kein Inhalt); 20 Treffer je Aufruf (maximal 100) bleiben, ein
-größerer Kontext würde die Ausgabe dort nicht verbessern.
+liefern nur Zusammenfassungen (kein Snippet, kein Inhalt), 20 Treffer je Aufruf (maximal 100), weitere mit `offset`.
 
 ## Tools
 
@@ -83,13 +82,13 @@ strukturiert (JSON). Abgelaufene Einträge erscheinen nie. Lese-Tools tragen
 
 | Tool | Art | Eingabe | Ausgabe |
 | --- | --- | --- | --- |
-| `search` | lesen | `query` (Titel, Text, Dateinamen), `group`, `type` (`code`/`markdown`/`rich`/`text`/`files`), `limit` (Standard 20, max. 100) | Zusammenfassungen: `id`, `title`, `type`, `language`, `group`, `created`, `expires`, `size`, `file_count`, `path`; **keine Inhalte** |
-| `list` | lesen | `group`, `type`, `sort` (`created`/`expires`/`size`/`type`), `order` (`desc`/`asc`), `limit` | wie `search`, neueste zuerst |
+| `search` | lesen | `query` (Titel, Text, Dateinamen), `group`, `type` (`code`/`markdown`/`rich`/`text`/`files`), `limit` (Standard 20, max. 100), `offset` | Zusammenfassungen: `id`, `title`, `type`, `language`, `group`, `created`, `expires`, `size`, `file_count`, `path`; **keine Inhalte**. Folgt mehr, nennt `next_offset` den nächsten `offset` |
+| `list` | lesen | `group`, `type`, `sort` (`created`/`expires`/`size`/`type`), `order` (`desc`/`asc`), `limit`, `offset` | wie `search`, neueste zuerst |
 | `list_groups` | lesen | – | Gruppen mit Anzahl der Einträge, dazu `ungrouped` und `total` |
-| `get` | lesen | `id`, optional `max_bytes` | Metadaten, `content` **byte-genau** (Rich Text: gespeicherter, bereinigter HTML-Quelltext), Dateiliste. Über der Grenze: Anfang des Inhalts mit `truncated=true`, `total_bytes` und `note` statt stillem Abschneiden (nie mitten in einem Zeichen) |
-| `get_file` | lesen | `id`, `file_id`, optional `max_bytes` | Metadaten immer; Inhalt nur bis `MCP_PASTEBIN_MCP_MAX_BYTES` (Text als UTF-8, sonst Base64). Größere Dateien: nur Metadaten plus Hinweis, sie laden in der Weboberfläche |
+| `get` | lesen | `id`, optional `offset`, `max_bytes` | Metadaten, `content` **byte-genau** (Rich Text: gespeicherter, bereinigter HTML-Quelltext), Dateiliste. Passt der Inhalt nicht in einen Aufruf: `truncated=true`, `total_bytes` und `next_offset` zum Weiterlesen (nie mitten in einem Zeichen) |
+| `get_file` | lesen | `id`, `file_id`, optional `offset`, `max_bytes` | Metadaten immer; Inhalt je Aufruf bis `MCP_PASTEBIN_MCP_MAX_BYTES` (Text als UTF-8, sonst base64, siehe `encoding`). Größere Dateien: ohne `max_bytes` nur Metadaten plus Hinweis, mit `max_bytes` abschnittsweise über `next_offset` |
 | `create` | schreiben | `title`, `content`, `type` (`text`/`code`/`markdown`), `language`, `group`, `expires` | `id` und `path` (`/entry/<id>`). Legt immer neu an, überschreibt nie |
-| `upload_file` | schreiben | `filename`, `content`, `encoding` (`utf-8` oder `base64`), `group`, `expires`, `title` | Lädt eine **Datei bis ca. 5,95 MiB** (siehe unten) direkt hoch: `id`, `file_id`, `path`, `size`. Legt immer neu an |
+| `upload_file` | schreiben | `filename`, `content`, `encoding` (`utf-8` oder `base64`), `group`, `expires`, `title` | Lädt eine **Datei bis ca. 5,95 MiB** (siehe unten) direkt hoch: `id`, `file_id`, `path`, `size`, `encoding` und `sha256` zum Vergleich mit dem Original. Legt immer neu an |
 
 Hinweise:
 
@@ -103,6 +102,9 @@ Hinweise:
   Zeile abgeleitet. Kleine Textdateien (Logs, Konfigurationen) legt ein Agent mit `create`
   als Text oder Code an, Größeres als Datei über `upload_file`.
 - Unbekannte oder abgelaufene IDs ergeben denselben Fehler („nicht gefunden“).
+- Erlaubte Werte stehen als `enum` im Schema. Leere Werte bedeuten Standard, `utf8` gilt als `utf-8`.
+- Fehler sagen, wie der Aufruf zu berichtigen ist: Eine unbekannte Gruppe nennt die vorhandenen, ungültiges base64 die Ursache.
+  Sieht ein als Text hochgeladener Inhalt nach base64 aus, weist `note` darauf hin.
 - Fehler sind deutsche Klartextmeldungen; interne Fehler zeigen nur einen allgemeinen Hinweis,
   Details stehen im Serverprotokoll.
 
@@ -179,7 +181,7 @@ Die Tools erscheinen als `mcp-pastebin_search`, `mcp-pastebin_list`, `mcp-pasteb
 - **Zugang MCP:** eigenes Bearer-Token (Vergleich in konstanter Zeit, nie im Log), getrennt vom Gateway-Token
   der Clients; Host-/Origin-Prüfung, Body-Limit, Rate-Limit, Timeout; Port nicht veröffentlicht;
   Start ohne Token = MCP aus.
-- **Audit-Log:** Je Tool-Aufruf eine JSON-Zeile (`MCP-Aufruf`) mit Zeit, Tool, Eintrags-ID, Ergebnis, Fehlerart,
+- **Audit-Log:** Je Tool-Aufruf eine JSON-Zeile (`MCP-Aufruf`) mit Zeit, Tool, Eintrags-ID, Ergebnis, Fehlerart, festem Grund (`reason`, z. B. `group_unknown`, `base64_length`, `schema`),
   Trefferzahl, Bytes und Dauer.
   **Nie** Titel, Suchbegriffe, Dateinamen, Gruppennamen, Argumente, Inhalte oder Tokens.
 - **Keine Teilen-Links:** MCP erzeugt keine URLs mit dauerhaftem Zugriffsrecht.

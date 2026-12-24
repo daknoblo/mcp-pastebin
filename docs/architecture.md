@@ -171,8 +171,15 @@ WAL and encrypted atomic temporary files stay under the data directory; no
 multipart parser writes plaintext to `/tmp`. Aborted requests do not advance the offset.
 Lost responses are resolved by fetching current metadata, not appending again.
 
-Startup removes uncommitted chunks, checks for missing committed chunks and
-restores partial-upload offsets. Completed zero-byte files need no data chunks.
+A chunk is received without holding the store lock; only its commit is exclusive.
+If two requests send the same chunk, the first to finish wins and the other gets 409.
+
+Startup removes temporary files, restores partial-upload offsets and compares the
+blobs with the database. A missing or empty `transfer.db` next to existing data
+refuses startup. Blobs the database does not know (for example after restoring an
+older database) are never deleted at once but set aside in `blobs/.orphaned` for 30
+days. Files with missing committed chunks are marked as damaged and cannot be
+downloaded; everything else stays usable. The log reports all of this. Completed zero-byte files need no data chunks.
 An explicit completion call checks the persisted size; incomplete files cannot
 be downloaded. Completed files are immutable. Failed chunks may be resent at
 their unchanged offset, without rewriting previously acknowledged chunks.
@@ -181,9 +188,9 @@ Deletion first commits an encrypted tombstone, removes attachment directories,
 then removes metadata. Failures are reported and retried by cleanup/startup;
 deleted entries never reappear in the interface. Expired entries are hidden
 on every read and physically removed by cleanup, including after downtime.
-The store serializes writes; active streamed downloads retain a read lock so
-concurrent deletion cannot remove a file halfway through a successful download.
-This intentionally favors correctness over multi-user throughput.
+Running downloads and backups are counted per file instead of holding a lock, so a
+slow client never blocks anything else. Deleting such a file hides it at once; its
+chunks leave the disk after the last reader (at the next cleanup).
 
 ## Rendering, source fidelity and browser security
 
@@ -225,5 +232,5 @@ TLS and **Cloudflare Access for every path** protect transport/access.
 
 Deleting data is not secure erasure on SSDs or snapshots. Old encrypted values
 may remain in SQLite free pages/WAL or backups. Back up the entire stopped data
-volume, including `vault.json`, database and blobs; keep the passphrase
-separately. Never restore only the database or only the blob directory.
+volume, including `vault.json`, database and blobs, or use `/api/backup`; keep the
+passphrase separately. Never restore only the database or only the blob directory.

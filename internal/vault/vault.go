@@ -252,24 +252,33 @@ func (v *Vault) DecryptStream(w io.Writer, r io.Reader, context string) (int64, 
 	}
 }
 
+// AtomicWrite writes path through a temporary file next to it.
 func AtomicWrite(path string, write func(io.Writer) error) error {
 	f, err := os.CreateTemp(filepath.Dir(path), ".pending-")
 	if err != nil {
 		return err
 	}
-	tmp := f.Name()
-	defer os.Remove(tmp)
-	err = write(f)
+	defer os.Remove(f.Name())
+	if err := WriteSynced(f, write); err != nil {
+		return err
+	}
+	return CommitFile(f.Name(), path)
+}
+
+// WriteSynced fills f, flushes it to disk and closes it in every case.
+func WriteSynced(f *os.File, write func(io.Writer) error) error {
+	err := write(f)
 	if err == nil {
 		err = f.Sync()
 	}
-	closeErr := f.Close()
-	if err != nil {
-		return err
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
 	}
-	if closeErr != nil {
-		return closeErr
-	}
+	return err
+}
+
+// CommitFile durably renames a finished temporary file to its final name.
+func CommitFile(tmp, path string) error {
 	if err := os.Rename(tmp, path); err != nil {
 		return err
 	}

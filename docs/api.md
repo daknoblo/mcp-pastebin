@@ -13,7 +13,7 @@ Errors are JSON `{"error":"German message"}` with an appropriate non-2xx status.
 | GET | `/api/entries?q=…&sort=created&order=desc&group=…` | Summaries plus actual `disk_usage` in bytes; sort `created`, `expires`, `size`, `type`; `asc`/`desc`. `group` is empty (all), `none` (without group) or a group ID; search and sort apply within it. Also returns `groups` (with live `count`), `ungrouped` and `total` for the tabs |
 | POST | `/api/entries` | Create `{title,type,content,language,group_id,expires}`; type `code`, `markdown`, `rich`, `text`, `files` or `auto`; optional existing `group_id`; nullable RFC3339 expiry. `auto` detects the format from the content on the server: Markdown, code (with its `language`), otherwise text; blank content becomes `files`. The browser form detects live and sends the resolved type (it alone can tell clipboard HTML, which becomes `rich`) |
 | PUT | `/api/entries/<id>` | Replace title, type, content, language, group and expiry (same body and `auto` handling as create); files stay and are managed with the file endpoints; sets `modified` and keeps `created`; returns the entry. Used by the edit form |
-| GET | `/api/entries/<id>` | Raw entry (including `group_id` and, once edited, `modified`), sanitized server-rendered `html` and all file/offset metadata |
+| GET | `/api/entries/<id>` | Raw entry (including `group_id` and, once edited, `modified`), sanitized server-rendered `html` (empty for source code above 512 KiB) and all file/offset metadata |
 | PATCH | `/api/entries/<id>` | Change the group `{"group_id":"…"}` (empty = without group); returns the entry |
 | POST | `/api/entries/move` | Bulk move `{"ids":["…"],"group_id":"…"}`; returns `{"moved":n}`; unknown or expired IDs are skipped |
 | GET | `/api/groups` | `{groups:[{id,name,created,count}],ungrouped,total}` sorted by name |
@@ -27,6 +27,7 @@ Errors are JSON `{"error":"German message"}` with an appropriate non-2xx status.
 | POST | `/api/title` | `{"content":"…"}` → `{"title":"…","source":"ai"|"local"}`. Never fails because of the AI endpoint; falls back to a local heuristic |
 | DELETE | `/api/entries/<id>` | Delete entry and attachments |
 | POST | `/api/entries/delete` | Bulk delete `{"ids":["…"]}` |
+| GET | `/api/backup` | Consistent tar of the data directory while the app runs (`vault.json`, `transfer.db`, `blobs/`); contents stay encrypted. A failure breaks the connection, so a finished download is complete |
 | GET | `/raw/<id>` | Exact saved source, `text/plain; charset=utf-8` |
 | GET | `/download/<id>` | Exact saved source as attachment with format/language extension |
 | POST | `/api/entries/<id>/files` | Initiate `{name,size,last_modified}`; size and browser lastModified are integer bytes/milliseconds |
@@ -37,7 +38,10 @@ Errors are JSON `{"error":"German message"}` with an appropriate non-2xx status.
 
 IDs are random 32-character lowercase hexadecimal strings. Never construct
 filesystem paths from user input. Expired/deleted/missing entries return 404;
-an upload with a stale offset or an incomplete completion returns 409.
+an upload with a stale offset or an incomplete completion returns 409, and so
+does a file marked `damaged` (committed chunks are missing on disk).
+Requests that Cloudflare Access forwards for a service token only reach `GET /`
+and `/healthz`; everything else returns 403.
 Expiry is absolute; a missing expiry means no automatic deletion.
 
 ## Upload sequence

@@ -89,6 +89,7 @@
       <div id="detail-content" class="card content-card">
         <div id="copy-toolbar" class="editor-toolbar"><button id="copy-source" class="primary" type="button">Quelltext kopieren</button><button id="copy-formatted" type="button" class="secondary">Darstellung kopieren</button><button id="copy-plain" type="button" class="secondary">Nur Text kopieren</button><button id="copy-teams" type="button" class="secondary">Für Teams kopieren</button><button id="copy-image" type="button" class="secondary">Als Bild kopieren</button><a id="raw-link" class="button secondary">Rohtext</a><a id="download-link" class="button secondary" download>Herunterladen</a></div>
         <div id="image-parts" class="image-parts" hidden><span id="image-parts-label" class="muted"></span><div id="image-part-buttons" class="part-pills" role="group" aria-labelledby="image-parts-label"></div></div>
+        <p id="plain-hint" class="field-help" hidden>Dieser Quelltext ist sehr groß und wird deshalb ohne Farben und Zeilennummern angezeigt.</p>
         <div id="rendered" class="rendered"></div>
         <details id="source-details"><summary>Quelltext anzeigen</summary><pre id="source-preview"></pre></details>
       </div>
@@ -96,8 +97,8 @@
     </section>
 
     <section id="settings-view" hidden>
-      <div class="page-heading"><div><p class="eyebrow">VERWALTEN</p><h1>Einstellungen</h1><p class="muted">KI-Titelvorschläge und Gruppen.</p></div></div>
-      <nav class="section-nav" aria-label="Abschnitte der Einstellungen"><a href="#ki" data-section="ki">KI</a><a href="#gruppen" data-section="gruppen">Gruppen</a></nav>
+      <div class="page-heading"><div><p class="eyebrow">VERWALTEN</p><h1>Einstellungen</h1><p class="muted">KI-Titelvorschläge, Gruppen und Sicherung.</p></div></div>
+      <nav class="section-nav" aria-label="Abschnitte der Einstellungen"><a href="#ki" data-section="ki">KI</a><a href="#gruppen" data-section="gruppen">Gruppen</a><a href="#sicherung" data-section="sicherung">Sicherung</a></nav>
       <form id="ai-form" class="card settings-card">
         <h2 id="ki">KI-Titelvorschläge</h2>
         <p class="muted">Beim Einfügen oder Einlesen von Text schlägt mcp-pastebin einen Kurztitel vor. Ohne KI wird der Titel lokal aus der ersten sinnvollen Zeile abgeleitet.</p>
@@ -127,6 +128,11 @@
         <p class="muted">Neue Gruppen legst du direkt in der Tab-Leiste der Übersicht mit „+“ an; hier benennst du sie um oder löschst sie. Einträge lassen sich Gruppen zuordnen, die als Tabs in der Übersicht erscheinen. Beim Löschen einer Gruppe bleiben alle Einträge erhalten und landen in „Ohne Gruppe“.</p>
         <form id="group-form" class="inline-form"><label class="grow">Neue Gruppe<input id="group-name" maxlength="60" placeholder="z. B. Arbeit" autocomplete="off"></label><button class="primary" type="submit">Gruppe anlegen</button></form>
         <div id="group-list" class="group-list"></div>
+      </div>
+      <div class="card settings-card">
+        <h2 id="sicherung">Sicherung</h2>
+        <p class="muted">Lädt den vollständigen Bestand als Tar-Archiv herunter, auch im laufenden Betrieb. Alles darin bleibt verschlüsselt. Zum Wiederherstellen brauchst du dieselbe Passphrase; bewahre sie getrennt auf.</p>
+        <div class="form-actions"><a id="backup-link" class="button secondary" href="/api/backup" download>Sicherung herunterladen</a></div>
       </div>
     </section>
 

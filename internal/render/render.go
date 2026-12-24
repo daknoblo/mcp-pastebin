@@ -17,9 +17,14 @@ import (
 	"github.com/yuin/goldmark/extension"
 )
 
+// MaxHighlight is the largest source with syntax highlighting. Highlighted HTML is
+// about 25 times as big as the code: 4 MiB took 10 seconds and 600 MB of memory.
+const MaxHighlight = 512 << 10
+
 type Renderer struct {
-	markdown goldmark.Markdown
-	policy   *bluemonday.Policy
+	markdown      goldmark.Markdown
+	plainMarkdown goldmark.Markdown // without highlighted code blocks
+	policy        *bluemonday.Policy
 }
 
 func New() *Renderer {
@@ -36,6 +41,7 @@ func New() *Renderer {
 			extension.GFM,
 			highlighting.NewHighlighting(highlighting.WithFormatOptions(chromahtml.WithClasses(true))),
 		)),
+		plainMarkdown: goldmark.New(goldmark.WithExtensions(extension.GFM)),
 	}
 }
 
@@ -57,14 +63,23 @@ func Lexer(language, source string) chroma.Lexer {
 	return chroma.Coalesce(l)
 }
 
+// HTML renders an entry. Source code above MaxHighlight yields no HTML; the
+// browser then shows the plain text.
 func (r *Renderer) HTML(kind, language, source string) (string, error) {
 	var b bytes.Buffer
 	switch kind {
 	case "markdown":
-		if err := r.markdown.Convert([]byte(source), &b); err != nil {
+		markdown := r.markdown
+		if len(source) > MaxHighlight {
+			markdown = r.plainMarkdown
+		}
+		if err := markdown.Convert([]byte(source), &b); err != nil {
 			return "", err
 		}
 	case "code":
+		if len(source) > MaxHighlight {
+			return "", nil
+		}
 		tokens, err := Lexer(language, source).Tokenise(nil, source)
 		if err != nil {
 			return "", err

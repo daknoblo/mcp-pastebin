@@ -31,7 +31,7 @@ Cloudflare (Access) und Traefik.
   CI (Go, Browser-Tests, Container-Smokes), CodeQL, Dependabot und Release nach ghcr.io
   (`main`, `develop`, Versionstags) laufen; alle Images gehen nach `ghcr.io/daknoblo/mcp-pastebin`
   (`main` → `:latest`, `develop` → ausschließlich `:dev`). Die früheren Pakete `ghcr.io/daknoblo/transfer` und `ghcr.io/daknoblo/paster` werden nicht mehr aktualisiert, ihre Images bleiben für den Rückweg erhalten.
-- Noch **keine GitHub-Releases**. Gruppen, KI-Titel und die MCP-Schnittstelle (`docs/mcp.md`) sind umgesetzt.
+- GitHub-Releases ab 1.0.0 (T-122). Gruppen, KI-Titel und die MCP-Schnittstelle (`docs/mcp.md`) sind umgesetzt.
 
 ## Entscheidungen
 
@@ -201,7 +201,7 @@ Epic 3 kann nach T-21 parallel zu Epic 2 laufen.
 **Epic 4 – Gateway, Doku, Client**
 
 - [x] **T-50** Compose-Beispiel: `TRANSFER_MCP_TOKEN` und `TRANSFER_PUBLIC_URL` (später `TRANSFER_AGENT_UPLOAD_URL`, T-97) in `environment`, Port 8102 bewusst nicht veröffentlicht; `.env`-Hinweis. [#15](https://github.com/daknoblo/transfer/pull/15)
-- [ ] **T-51** *(Owner, Anleitung in `docs/mcp.md`)* Backend im Gateway eintragen (Admin-Oberfläche): Namensraum `mcp-pastebin` (bisher `transfer`), URL `http://mcp-pastebin:8102/mcp` (bisher `http://transfer:8102/mcp`, weiter erreichbar), internes Token = `MCP_PASTEBIN_MCP_TOKEN` (bisher `TRANSFER_MCP_TOKEN`).
+- [x] **T-51** *(Owner, Anleitung in `docs/mcp.md`)* Backend im Gateway eintragen (Admin-Oberfläche): Namensraum `mcp-pastebin` (bisher `transfer`), URL `http://mcp-pastebin:8102/mcp` (bisher `http://transfer:8102/mcp`, weiter erreichbar), internes Token = `MCP_PASTEBIN_MCP_TOKEN` (bisher `TRANSFER_MCP_TOKEN`).
 - [x] **T-52** Gateway-Limits prüfen: Body 1 MiB und 30 s genügen für alle Tools (keine Dateiinhalte); nichts anheben. [#15](https://github.com/daknoblo/transfer/pull/15)
 - [x] **T-53** `docs/mcp.md` und README-Abschnitt (Deutsch): Tools, Konfiguration, Sicherheitsmodell inkl. Klartext im Modell-Kontext und Reichweite des Service-Tokens, Client-Beispiel für `~/.copilot/mcp-config.json` (Gateway mit den drei Headern, Tools heißen `transfer_…`), Umgebung für `transfer-cli`, Upload-Ablauf. [#15](https://github.com/daknoblo/transfer/pull/15)
 - [x] **T-54** Ende-zu-Ende-Test: Agent-Fluss (suchen, lesen, anlegen, `upload_file`, `prepare_upload` → curl-Skript → Eintrag in Gruppe) in Go-Tests und im Container-Smoke. [#15](https://github.com/daknoblo/transfer/pull/15) **Zurückgebaut nach Owner-Entscheidung 2026-12-16 (T-98).**
@@ -289,13 +289,25 @@ Owner-Entscheidung: vollständige Umbenennung mit Übergang für bestehende Inst
 - [x] **T-112** Endgültiger Name **mcp-pastebin**: Repo `daknoblo/mcp-pastebin` (Owner, gleiche Repo-ID), Go-Modul `github.com/daknoblo/mcp-pastebin`, `cmd/mcp-pastebin`, Binary/Container/Dienst `mcp-pastebin`, Image `ghcr.io/daknoblo/mcp-pastebin` (`develop` → ausschließlich `:dev`, `main` → `:latest`, Tags `X.Y.Z`), Release-Titel „mcp-pastebin X.Y.Z“, UI/Titel/Footer, MCP-Serveridentität, Compose-Beispiel (`mcp-pastebin:latest`, Netzwerk-Aliase `paster` und `transfer`), README-Badges, `SECURITY.md`, Doku.
 - [x] **T-113** Konfiguration `MCP_PASTEBIN_<NAME>` (gleiche Suffixe wie bisher, inkl. `_FILE`); `PASTER_*` und `TRANSFER_*` bleiben Rückfall (Priorität `MCP_PASTEBIN_*` > `PASTER_*` > `TRANSFER_*`); MCP-Hosts `mcp-pastebin`, `paster`, `transfer`; Header `X-Mcp-Pastebin-Request` (alte Header weiter akzeptiert). Upgrade und Rückweg aus beiden Vorgängern (Datei, Bearbeiten, MCP, alte Compose) geprüft. Die alten Pakete `transfer` und `paster` bleiben für den Rückweg bestehen. Offen beim Owner: Gateway-Backend auf `mcp-pastebin` umstellen, Hostname/DNS, Paketsichtbarkeit.
 
+### Version 1.0.0: Stabilität, Sicherung, MCP
+
+- [x] **T-114** Übertragungen blockieren nichts mehr: Uploads und Downloads laufen ohne globale Sperre; gelöschte Dateien verlassen die Platte nach dem letzten Leser. Ersetzt die frühere Festlegung „Lesesperre während des Downloads“ (sie hielt zusammen mit dem Aufräumjob die ganze App an).
+- [x] **T-115** Sicherer Start: fehlende oder leere `transfer.db` neben vorhandenen Daten verhindert den Start; unbekannte Dateien wandern für 30 Tage nach `blobs/.orphaned`; fehlende Teile betreffen nur die eine Datei; das Log nennt den Umfang des Bestands.
+- [x] **T-116** Sicherung im laufenden Betrieb: Einstellungen, „Sicherung herunterladen“, bzw. `GET /api/backup` (erledigt T-84).
+- [x] **T-117** Anfragen mit Cloudflare-Service-Token erreichen nur `GET /` und `/healthz` (für die Erreichbarkeitsprüfung). Ergänzt E17.
+- [x] **T-118** Log: Status, `duration_ms` und fester Fehlergrund; die Startseite, `/healthz` und Dateien der Oberfläche erscheinen nur bei Fehlern.
+- [x] **T-119** MCP: `offset`/`next_offset` für `get`, `get_file`, `list`, `search`; `enum` in den Schemas; Fehler nennen Gruppen und base64-Ursache; `upload_file` liefert `sha256` und `encoding`.
+- [x] **T-120** Quellcode über 512 KiB ohne Hervorhebung (4 MiB: vorher 10 s, 108 MiB Antwort, fast 700 MB Speicher).
+- [x] **T-121** Browser-Upload setzt nach Unterbrechungen selbst fort (bis zu fünf Versuche ohne Fortschritt).
+- [x] **T-122** Version in `internal/version/VERSION`; eine neue Nummer auf `main` erzeugt Release und Image-Tag (erledigt T-82). Dependabot zielt auf `develop`; Pushes werden nur noch im Release-Lauf geprüft.
+
 ### Später
 
 - [ ] **T-80** Passphrase-Rotation bzw. Migration (Export/Import); fehlt bewusst im MVP, Passphrase-Wechsel per Umgebung rotiert **nicht**.
 - [ ] **T-81** Unabhängiges Krypto-Review (Argon2id-Parameter, `TRS1`-Stream-Format, AAD-Bindung).
-- [ ] **T-82** GitHub-Releases und Versionierung (heute keine Releases, nur Image-Tags aus `main`/`develop`); Ergänzung zur Version im Footer (T-13), Changelog.
+- [x] **T-82** GitHub-Releases und Versionierung (heute keine Releases, nur Image-Tags aus `main`/`develop`); Ergänzung zur Version im Footer (T-13), Changelog.
 - [ ] **T-83** Bild-/Dateivorschau (Bilder, PDF) in der Liste.
-- [ ] **T-84** Verschlüsseltes Backup/Export des Datenverzeichnisses als Werkzeug im Container.
+- [x] **T-84** Verschlüsseltes Backup/Export des Datenverzeichnisses als Werkzeug im Container.
 - [ ] **T-86** Bereichs-/Resume-Downloads (heute nicht unterstützt).
 - [ ] **T-87** Gruppen als „nicht über MCP sichtbar“ markieren (heute sehen Agenten alles, E16).
 - [ ] **T-88** Teilen-Links – **bewusst nicht** (E2). Nur aufnehmen, falls der Owner die Entscheidung ändert.

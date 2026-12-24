@@ -3,7 +3,6 @@ name: Publish Release (ghcr.io)
 on:
   push:
     branches: [main, develop]
-    tags: ["[0-9]+.[0-9]+.[0-9]+", "v[0-9]+.[0-9]+.[0-9]+"]
 
 permissions:
   contents: read
@@ -17,36 +16,29 @@ env:
 
 jobs:
   channel:
-    name: Validate release channel
+    name: Read version
     runs-on: ubuntu-latest
     outputs:
-      channel: ${{ steps.channel.outputs.channel }}
-      version: ${{ steps.channel.outputs.version }}
+      channel: ${{ steps.version.outputs.channel }}
+      version: ${{ steps.version.outputs.version }}
+      release: ${{ steps.version.outputs.release }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - id: channel
-        name: Reject version tags outside main
+      - id: version
+        name: A new number in VERSION on main is a release
         env:
-          RELEASE_REF: ${{ github.ref }}
+          BRANCH: ${{ github.ref_name }}
         run: |
-          case "$RELEASE_REF" in
-            refs/heads/main) channel=main; version=latest ;;
-            refs/heads/develop) channel=develop; version=dev ;;
-            refs/tags/*)
-              version="${RELEASE_REF#refs/tags/}"
-              version="${version#v}"
-              [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
-              git merge-base --is-ancestor HEAD origin/main || {
-                echo "::error::Release tags must point to a commit on main."
-                exit 1
-              }
-              channel=release
-              ;;
-            *) exit 1 ;;
-          esac
-          printf 'channel=%s\nversion=%s\n' "$channel" "$version" >> "$GITHUB_OUTPUT"
+          version="$(tr -d '[:space:]' < internal/version/VERSION)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::VERSION must hold X.Y.Z"; exit 1; }
+          channel=dev release=false
+          if [ "$BRANCH" = main ]; then
+            channel=""
+            git rev-parse -q --verify "refs/tags/v$version" >/dev/null || release=true
+          fi
+          printf 'channel=%s\nversion=%s\nrelease=%s\n' "$channel" "$version" "$release" >> "$GITHUB_OUTPUT"
 
   verify:
     name: Verify before publishing
@@ -79,8 +71,8 @@ jobs:
           tags: |
             type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
             type=raw,value=dev,enable=${{ github.ref == 'refs/heads/develop' }}
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{version}},value=${{ needs.channel.outputs.version }},enable=${{ needs.channel.outputs.release == 'true' }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ needs.channel.outputs.version }},enable=${{ needs.channel.outputs.release == 'true' }}
             type=sha,format=short,prefix=sha-,enable=${{ github.ref == 'refs/heads/main' }}
             type=sha,format=short,prefix=sha-dev-,enable=${{ github.ref == 'refs/heads/develop' }}
       - uses: docker/build-push-action@v7
@@ -93,16 +85,16 @@ jobs:
           provenance: true
           sbom: true
           build-args: |
-            VERSION=${{ needs.channel.outputs.version }}
+            CHANNEL=${{ needs.channel.outputs.channel }}
             COMMIT=${{ github.sha }}
             DATE=${{ steps.date.outputs.date }}
-          cache-from: type=gha,scope=${{ needs.channel.outputs.channel }}
-          cache-to: type=gha,mode=max,scope=${{ needs.channel.outputs.channel }}
+          cache-from: type=gha,scope=${{ github.ref_name }}
+          cache-to: type=gha,mode=max,scope=${{ github.ref_name }}
 
   release:
     name: Create GitHub Release
-    if: github.ref_type == 'tag'
-    needs: publish
+    if: needs.channel.outputs.release == 'true'
+    needs: [channel, publish]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -111,5 +103,5 @@ jobs:
       - name: Publish release notes
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
-        run: gh release create "$TAG" --verify-tag --target main --title "mcp-pastebin ${TAG#v}" --generate-notes
+          TAG: v${{ needs.channel.outputs.version }}
+        run: gh release create "$TAG" --target "$GITHUB_SHA" --title "mcp-pastebin $TAG" --generate-notes

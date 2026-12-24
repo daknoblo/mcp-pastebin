@@ -1,14 +1,18 @@
 version: 2
 updates:
+  # Updates go to develop like every other change; main publishes :latest.
   - package-ecosystem: gomod
     directory: /
+    target-branch: develop
     schedule:
       interval: weekly
     groups:
       go-dependencies:
         patterns: ["*"]
+  # npm updates change the committed bundle: CI fails and offers the rebuilt file as artifact "browser-bundle".
   - package-ecosystem: npm
     directory: /
+    target-branch: develop
     schedule:
       interval: weekly
     groups:
@@ -16,9 +20,11 @@ updates:
         patterns: ["*"]
   - package-ecosystem: docker
     directory: /
+    target-branch: develop
     schedule:
       interval: weekly
   - package-ecosystem: github-actions
     directory: /
+    target-branch: develop
     schedule:
       interval: weekly

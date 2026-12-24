@@ -142,16 +142,32 @@ acknowledged chunk, not from the unacknowledged byte within a chunk.
 
 ## Backups, restore and updates
 
-Stop the app before a filesystem backup, then copy/archive the **entire data
+**While the app runs:** settings page, “Sicherung herunterladen”, or on the host
+
+```bash
+curl -fsS http://127.0.0.1:8101/api/backup -o mcp-pastebin-backup.tar
+```
+
+The archive is a consistent snapshot. Its contents stay encrypted and need the same
+passphrase. To restore: stop the app, unpack the archive into an **empty** `appdata`
+directory (`tar -xf mcp-pastebin-backup.tar -C appdata`), start the app and check
+the log line `Datenbestand geöffnet` for the expected number of entries.
+
+**Filesystem copy instead:** stop the app first, then copy/archive the **entire data
 volume** as a consistent unit (including `vault.json`, `transfer.db` (the database keeps this file name after the renames), any WAL
 sidecars and `blobs/`). Start it again afterward. A live file-by-file copy can
 mix database and chunk generations and is not a supported backup strategy.
 
 Store the passphrase separately from the encrypted archive. Test a restore into
 an isolated private deployment using the same passphrase and correct ownership.
+A missing or empty `transfer.db` next to existing files refuses startup instead of
+starting empty. If the log warns about a new, empty data set on an existing
+installation, stop at once: the mount or directory is wrong.
 Never initialize a new empty volume over an expected existing data path just
 because a startup check fails; inspect logs/mounts and restore a valid backup.
 
+The number in `internal/version/VERSION` is the version; every new number on `main`
+becomes a GitHub release and an image tag `X.Y.Z`. Footer, log and MCP show `vX.Y.Z`.
 Pin a tested release/digest for production. Before updates, back up data and
 secret, review release notes, then:
 

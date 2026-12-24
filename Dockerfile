@@ -5,7 +5,8 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY . .
-ARG VERSION=dev
+# Empty for releases from main; the number itself comes from internal/version/VERSION.
+ARG CHANNEL=dev
 ARG COMMIT=unknown
 ARG DATE=unknown
 ARG TARGETOS
@@ -14,7 +15,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     export CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH; \
     go build -trimpath \
-    -ldflags="-s -w -X github.com/daknoblo/mcp-pastebin/internal/version.Version=${VERSION} -X github.com/daknoblo/mcp-pastebin/internal/version.Commit=${COMMIT} -X github.com/daknoblo/mcp-pastebin/internal/version.Date=${DATE}" \
+    -ldflags="-s -w -X github.com/daknoblo/mcp-pastebin/internal/version.Channel=${CHANNEL} -X github.com/daknoblo/mcp-pastebin/internal/version.Commit=${COMMIT} -X github.com/daknoblo/mcp-pastebin/internal/version.Date=${DATE}" \
     -o /out/mcp-pastebin ./cmd/mcp-pastebin && \
     go build -trimpath -ldflags="-s -w" -o /out/container-init ./cmd/container-init
 RUN mkdir -m 0700 /out/appdata
