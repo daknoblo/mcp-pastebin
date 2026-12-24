@@ -25,8 +25,7 @@ WORKDIR /app
 COPY --from=builder /out/mcp-pastebin /app/mcp-pastebin
 COPY --from=builder /out/container-init /container-init
 COPY --from=builder --chown=65532:65532 /out/appdata /appdata
-# No MCP_PASTEBIN_*/PASTER_*/TRANSFER_* defaults here: an image default would override the
-# legacy settings of existing Compose files. The app defaults to :8080 and /appdata.
+# The app itself defaults to :8080 and /appdata.
 ENV TZ=Europe/Berlin TMPDIR=/appdata SQLITE_TMPDIR=/appdata
 EXPOSE 8080
 VOLUME ["/appdata"]

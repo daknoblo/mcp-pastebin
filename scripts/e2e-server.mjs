@@ -12,10 +12,6 @@ const server = spawn("./bin/mcp-pastebin", [], {
     MCP_PASTEBIN_DATA_DIR: dir,
     MCP_PASTEBIN_PASSPHRASE: "ephemeral browser test only",
     MCP_PASTEBIN_PASSPHRASE_FILE: "",
-    PASTER_PASSPHRASE: "",
-    PASTER_PASSPHRASE_FILE: "",
-    TRANSFER_PASSPHRASE: "",
-    TRANSFER_PASSPHRASE_FILE: "",
   },
 });
 for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => server.kill(signal));
