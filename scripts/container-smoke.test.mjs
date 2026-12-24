@@ -95,8 +95,7 @@ async function ready(container, base) {
 test("Compose has one service and requires the environment passphrase", async () => {
   const args = ["compose", "--file", "deploy/docker-compose.example.yml", "config", "--format", "json"];
   const blank = {
-    MCP_PASTEBIN_PASSPHRASE: "", PASTER_PASSPHRASE: "", TRANSFER_PASSPHRASE: "",
-    MCP_PASTEBIN_MCP_TOKEN: "", PASTER_MCP_TOKEN: "", TRANSFER_MCP_TOKEN: "",
+    MCP_PASTEBIN_PASSPHRASE: "", MCP_PASTEBIN_MCP_TOKEN: "",
   };
   await assert.rejects(exec("docker", args, {
     env: { ...process.env, ...blank }, timeout: 10_000,
@@ -113,18 +112,6 @@ test("Compose has one service and requires the environment passphrase", async ()
     MCP_PASTEBIN_PASSPHRASE: passphrase, MCP_PASTEBIN_MCP_TOKEN: "",
     AZURE_RESOURCE_ID: "", AZURE_TENANT_ID: "", AZURE_CLIENT_ID: "", AZURE_CLIENT_SECRET: "", AZURE_ENDPOINT: "",
   });
-  // An existing .env with the names of either predecessor keeps working unchanged; MCP_PASTEBIN_* wins, then PASTER_*.
-  for (const prefix of ["PASTER_", "TRANSFER_"]) {
-    const legacy = JSON.parse((await exec("docker", args, {
-      env: { ...process.env, ...blank, [`${prefix}PASSPHRASE`]: passphrase, [`${prefix}MCP_TOKEN`]: "legacy-token" }, timeout: 10_000,
-    })).stdout);
-    assert.equal(legacy.services["mcp-pastebin"].environment.MCP_PASTEBIN_PASSPHRASE, passphrase);
-    assert.equal(legacy.services["mcp-pastebin"].environment.MCP_PASTEBIN_MCP_TOKEN, "legacy-token");
-  }
-  const both = JSON.parse((await exec("docker", args, {
-    env: { ...process.env, ...blank, PASTER_PASSPHRASE: passphrase, TRANSFER_PASSPHRASE: "old" }, timeout: 10_000,
-  })).stdout);
-  assert.equal(both.services["mcp-pastebin"].environment.MCP_PASTEBIN_PASSPHRASE, passphrase);
   assert.equal(compose.secrets, undefined);
   assert.equal(compose.services["mcp-pastebin"].labels, undefined);
   assert.equal(compose.services["mcp-pastebin"].stop_grace_period, undefined);
@@ -134,9 +121,7 @@ test("Compose has one service and requires the environment passphrase", async ()
   assert.deepEqual(compose.services["mcp-pastebin"].volumes.map(volume => ({
     type: volume.type, source: volume.source, target: volume.target,
   })), [{ type: "bind", source: resolve("deploy/appdata"), target: "/appdata" }]);
-  // The gateway may keep using the old service name.
   assert.deepEqual(Object.keys(compose.services["mcp-pastebin"].networks), ["docker_global"]);
-  assert.deepEqual(compose.services["mcp-pastebin"].networks.docker_global.aliases, ["paster", "transfer"]);
   assert.equal(compose.networks.docker_global.external, true);
   assert.equal(compose.networks.docker_global.name, "docker_global");
 });
@@ -366,8 +351,7 @@ test("agent flow: MCP tools and upload_file into a group", { timeout: 180_000 },
   try {
     await docker("run", "--detach", "--name", name,
       "--publish", `127.0.0.1:${webPort}:8080`, "--publish", `127.0.0.1:${mcpPort}:8102`,
-      "--env", `MCP_PASTEBIN_PASSPHRASE=${passphrase}`, "--env", `TRANSFER_MCP_TOKEN=${token}`,
-      "--env", "TRANSFER_AGENT_UPLOAD_URL=https://mcp-gateway.example/upload/transfer", image);
+      "--env", `MCP_PASTEBIN_PASSPHRASE=${passphrase}`, "--env", `MCP_PASTEBIN_MCP_TOKEN=${token}`, image);
     const base = `http://127.0.0.1:${webPort}`;
     await ready(name, base);
     const mcpUrl = `http://127.0.0.1:${mcpPort}/mcp`;
@@ -434,7 +418,6 @@ test("agent flow: MCP tools and upload_file into a group", { timeout: 180_000 },
       assert.ok(!logs.includes(secret), `log contains ${secret}`);
     }
     assert.ok(logs.includes("MCP-Aufruf"), logs);
-    assert.ok(logs.includes("TRANSFER_AGENT_UPLOAD_URL"), logs);
     await docker("stop", name);
     assert.equal((await inspect(name)).State.ExitCode, 0);
   } finally {
@@ -442,96 +425,14 @@ test("agent flow: MCP tools and upload_file into a group", { timeout: 180_000 },
   }
 });
 
-// Set MCP_PASTEBIN_TEST_TRANSFER_IMAGE / MCP_PASTEBIN_TEST_PASTER_IMAGE to builds of the two
-// predecessors to exercise the real upgrade and rollback; otherwise the current image runs
-// with the legacy settings of that predecessor.
-const predecessors = [
-  { name: "transfer", image: process.env.MCP_PASTEBIN_TEST_TRANSFER_IMAGE || image, prefix: "TRANSFER_", header: "X-Transfer-Request" },
-  { name: "paster", image: process.env.MCP_PASTEBIN_TEST_PASTER_IMAGE || image, prefix: "PASTER_", header: "X-Paster-Request" },
-];
-
-async function runApp(imageName, env, volume, scenario) {
+test("settings under a former name refuse to start and are never logged", { timeout: 60_000 }, async () => {
   const name = `mcp-pastebin-smoke-${randomUUID()}`;
   try {
-    await docker("run", "--detach", "--name", name, "--publish", "127.0.0.1::8080",
-      ...Object.entries(env).flatMap(([key, value]) => ["--env", `${key}=${value}`]),
-      "--volume", `${volume}:/appdata`, imageName);
-    const base = await address(await inspect(name));
-    await ready(name, base);
-    await scenario(base);
-    await docker("stop", name);
-    const logs = await docker("logs", name);
-    assert.equal((await inspect(name)).State.ExitCode, 0, `unclean shutdown: ${logs}`);
-    return logs;
-  } finally {
-    await docker("rm", "--force", name);
-  }
-}
-
-for (const predecessor of predecessors) test(`upgrade from and rollback to ${predecessor.name} keep data readable, editable and downloadable on the same volume`, { timeout: 180_000 }, async () => {
-  const legacyImage = predecessor.image;
-  const legacyHeaders = { [predecessor.header]: "1" };
-  const volume = `mcp-pastebin-smoke-${randomUUID()}-data`;
-  const source = "\ufeffAltbestand\r\n\tbyte-genau  \n";
-  const edited = "Bearbeitet nach dem Umstieg\n";
-  const data = Buffer.from(randomBytes(4096));
-  let id;
-  let fileId;
-  const send = (base, path, method, body) => request(base, path, method, body && JSON.stringify(body), {
-    ...legacyHeaders, ...(body ? { "Content-Type": "application/json" } : {}),
-  });
-  const raw = async (base, entry) => Buffer.from(await (await send(base, `/raw/${entry}`)).arrayBuffer()).toString("utf8");
-  const download = async base => Buffer.from(await (await send(base, `/api/entries/${id}/files/${fileId}/download`)).arrayBuffer());
-  await docker("volume", "create", volume);
-  try {
-    const legacy = { [`${predecessor.prefix}PASSPHRASE`]: passphrase };
-    await runApp(legacyImage, legacy, volume, async base => {
-      id = (await (await send(base, "/api/entries", "POST", { type: "code", content: source, title: "Altbestand" })).json()).id;
-      const file = await (await send(base, `/api/entries/${id}/files`, "POST", { name: "alt.bin", size: data.length })).json();
-      fileId = file.id;
-      const path = `/api/entries/${id}/files/${fileId}`;
-      await request(base, path, "PUT", data, { ...legacyHeaders, "Upload-Offset": "0", "Content-Type": "application/octet-stream" });
-      await send(base, `${path}/complete`, "POST", {});
-    });
-    // Upgrade: MCP_PASTEBIN_* variables, same volume, no renaming of anything inside it.
-    const logs = await runApp(image, { MCP_PASTEBIN_PASSPHRASE: passphrase }, volume, async base => {
-      assert.equal(await raw(base, id), source);
-      assert.deepEqual(await download(base), data);
-      await json(base, "/api/entries", { type: "text", content: "neu" });
-      await request(base, `/api/entries/${id}`, "PUT", JSON.stringify({ type: "text", content: edited, title: "Bearbeitet" }), {
-        "Content-Type": "application/json",
-      });
-      assert.equal(await raw(base, id), edited);
-      assert.deepEqual(await download(base), data);
-    });
-    assert.ok(!logs.includes(passphrase), "log contains the passphrase");
-    // Rollback to the bisherige Konfiguration: edits made after the upgrade must be there.
-    await runApp(legacyImage, legacy, volume, async base => {
-      assert.equal(await raw(base, id), edited);
-      assert.deepEqual(await download(base), data);
-      assert.equal((await (await send(base, "/api/entries")).json()).entries.length, 2);
-    });
-    // The legacy variables keep working on the new image and say so in the log.
-    const legacyLogs = await runApp(image, legacy, volume, async base => {
-      assert.equal(await raw(base, id), edited);
-    });
-    assert.ok(legacyLogs.includes(`${predecessor.prefix}PASSPHRASE`), legacyLogs);
-    assert.ok(!legacyLogs.includes(passphrase), "log contains the passphrase");
-  } finally {
-    await docker("volume", "rm", "--force", volume);
-  }
-});
-
-for (const prefix of ["PASTER_", "TRANSFER_"]) test(`differing MCP_PASTEBIN_ and ${prefix} secrets refuse to start and are never logged`, { timeout: 60_000 }, async () => {
-  const name = `mcp-pastebin-smoke-${randomUUID()}`;
-  const other = "andere-passphrase-nur-fuer-den-test";
-  try {
-    await docker("run", "--detach", "--name", name, "--env", `MCP_PASTEBIN_PASSPHRASE=${passphrase}`,
-      "--env", `${prefix}PASSPHRASE=${other}`, image);
+    await docker("run", "--detach", "--name", name, "--env", `TRANSFER_PASSPHRASE=${passphrase}`, image);
     assert.equal(await docker("wait", name), "1");
     const logs = await docker("logs", name);
-    assert.ok(logs.includes("unterschiedliche Werte"), logs);
-    assert.ok(!logs.includes(passphrase) && !logs.includes(other), "log contains a passphrase");
+    assert.ok(logs.includes("TRANSFER_PASSPHRASE") && logs.includes("MCP_PASTEBIN_PASSPHRASE"), logs);
+    assert.ok(!logs.includes(passphrase), "log contains the passphrase");
   } finally {
     await docker("rm", "--force", name);
   }

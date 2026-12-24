@@ -16,8 +16,7 @@ Raw/API/download endpoints require exactly the same external Access protection
 as the UI. Do not exempt `/api`, `/raw`, `/download` or assets from Access.
 The example binds the host port only to `127.0.0.1:8101`, suitable for a same-host
 proxy/tunnel. A containerized reverse proxy attached to the external
-`docker_global` network reaches the app at `mcp-pastebin:8080` (the former names
-`paster` and `transfer` stay as network aliases), not its own loopback.
+`docker_global` network reaches the app at `mcp-pastebin:8080`, not its own loopback.
 Do not expose that network or port through an unprotected proxy route.
 
 ## Compose setup
@@ -181,64 +180,19 @@ docker compose logs --tail=50 mcp-pastebin
 Do not run two app replicas against the same directory. There is deliberately
 no automatic migration to a new passphrase, recovery key or password reset.
 
-## Upgrading from transfer or paster
+## Upgrading from versions before 2.0
 
-The project was called **transfer**, then briefly **paster**, and is now **mcp-pastebin**. The renames
-change names, not data. `./appdata` (`vault.json`, `transfer.db`, `blobs/`, `.lock`) is used exactly as
-it is: no copying, renaming, re-initialization or re-encryption, so entries, files and links stay intact.
-The same passphrase unlocks the same data. Only **one** container may use the
-directory: stop the old container before starting the new one, and never run both.
+The project was called *transfer*, then *paster*. Since 2.0 only the current names count; the data
+directory is used unchanged. In the deployment directory:
 
-### Settings
+```bash
+cp -p .env .env.before && cp -p compose.yaml compose.yaml.before
+sed -i 's/TRANSFER_PASSPHRASE/MCP_PASTEBIN_PASSPHRASE/g; s/TRANSFER_MCP_TOKEN/MCP_PASTEBIN_MCP_TOKEN/g' .env compose.yaml
+docker compose config --quiet && docker compose up -d
+```
 
-- `MCP_PASTEBIN_<NAME>` replaces `PASTER_<NAME>` and `TRANSFER_<NAME>` one to one (for example
-  `MCP_PASTEBIN_PASSPHRASE`, `MCP_PASTEBIN_MCP_TOKEN`, `MCP_PASTEBIN_DATA_DIR`, with `_FILE` variants where they
-  existed). The old names (including `PASTER_PASSPHRASE`, `TRANSFER_PASSPHRASE`, `TRANSFER_MCP_TOKEN`)
-  keep working without any change; the log lists the legacy names in use.
-- Priority: `MCP_PASTEBIN_*`, then `PASTER_*`, then `TRANSFER_*`. If a **secret** (passphrase, MCP token) is
-  set to different values under several names, startup is refused; the error names the
-  variables, never the values. Remove the stale ones.
-- The image sets no `*_ADDR`/`*_DATA_DIR` defaults (they would override old settings); the app defaults are the
-  same `:8080` and `/appdata`.
-
-### Switch (same data, same `.env`)
-
-1. Back up the stopped data directory (see above), keeping the passphrase safe.
-2. `docker compose down` in the **old** deployment directory (the old container is
-   named `transfer` or `paster`; a renamed service would otherwise leave it running).
-3. Replace `compose.yml` with the new `deploy/docker-compose.example.yml` (service and
-   container `mcp-pastebin`, image `ghcr.io/daknoblo/mcp-pastebin:latest`; pin a tag or digest for production),
-   keeping `./appdata:/appdata`,
-   `127.0.0.1:8101:8080`, the network `docker_global` and your `.env`. The example reads
-   `MCP_PASTEBIN_PASSPHRASE` and falls back to an old `PASTER_PASSPHRASE` or `TRANSFER_PASSPHRASE` (likewise the MCP token),
-   so `.env` needs no edit.
-   *Smallest alternative:* keep your old `compose.yml` and only change its `image:` to
-   `ghcr.io/daknoblo/mcp-pastebin:latest`; service/container keep their old name.
-4. `docker compose config --quiet && docker compose up -d && docker compose logs --tail=20`.
-   Expect `mcp-pastebin gestartet`; legacy names appear as warnings.
-5. Check the entries list, an existing text entry, an edit, and a file download.
-
-Optional later: rename `.env` keys to `MCP_PASTEBIN_PASSPHRASE`/`MCP_PASTEBIN_MCP_TOKEN` (same values)
-and delete the `PASTER_*`/`TRANSFER_*` lines.
-
-### Gateway and MCP
-
-The MCP listener stays `:8102`, unpublished. The example Compose gives the service
-the network aliases `paster` and `transfer`, so the gateway keeps working with
-`http://transfer:8102/mcp` (backend `transfer`, tools `transfer_search`, …) or `http://paster:8102/mcp`
-(backend `paster`, tools `paster_search`, …) and can later
-move to `http://mcp-pastebin:8102/mcp` (backend `mcp-pastebin`, tools `mcp-pastebin_search`, …). The
-tool prefix is added by the gateway from the backend name; mcp-pastebin never adds one,
-so there is no double prefix. Change the gateway only after the new container runs;
-use one backend name at a time, as all names point to the same service and would list
-duplicate tools. The `Host` names `mcp-pastebin`, `paster` and `transfer` are accepted by default; a custom
-`MCP_PASTEBIN_MCP_HOSTS` must list the names the gateway uses.
-
-### Roll back
-
-`docker compose down`, restore the previous `compose.yml` and image
-(`ghcr.io/daknoblo/paster:<tag>` or `ghcr.io/daknoblo/transfer:<tag>`/`:latest`; both old packages are kept, but no longer updated),
-`docker compose up -d`. Data written
-after the switch (new entries, edits, uploads) is readable and editable by the old
-builds, because the on-disk format did not change; verified with builds of both predecessors. Keep the old `PASTER_*`/`TRANSFER_*`
-values in `.env` while you may still roll back; the old builds ignore `MCP_PASTEBIN_*`.
+- Keep the values. A different passphrase refuses startup and changes nothing.
+- Check that the log line `Datenbestand geöffnet` shows the expected entries, then delete the `.before` files:
+  they contain the passphrase.
+- The gateway must use `http://mcp-pastebin:8102/mcp`; the aliases `paster` and `transfer` are gone.
+- **Roll back:** restore both `.before` files with an image of version 1.x.

@@ -48,9 +48,9 @@ map reads the stored entries, so it follows the new content at once.
 `internal/mcpserver` runs a second, unpublished listener (`MCP_PASTEBIN_MCP_ADDR`) in the same
 process, because only one process can hold the store lock and the key. It serves the
 official Go SDK over stateless Streamable HTTP and is started only when
-`MCP_PASTEBIN_MCP_TOKEN` (or the legacy `PASTER_MCP_TOKEN`/`TRANSFER_MCP_TOKEN`) is set. Tools read the same in-memory entry map as the web UI and
+`MCP_PASTEBIN_MCP_TOKEN` is set. Tools read the same in-memory entry map as the web UI and
 write through `store.Create`. Tool names have no namespace; the mcp-gateway prefixes them
-(`mcp-pastebin_search` with the gateway backend `mcp-pastebin`).
+(`pastebin_search` with the gateway backend `pastebin`).
 
 `upload_file` takes files up to about 5.95 MiB inside the tool call (limit derived from the request body
 limit) and stores them as a *pending* entry that is completed only when all bytes are written; a failure removes it
@@ -131,7 +131,7 @@ The project was renamed from *transfer* via *paster* to *mcp-pastebin*, but the 
 stay byte-for-byte as written: the verification value, key-derivation and frame/stream context
 strings begin with `transfer:` and the database file is `transfer.db`. They are part of the
 on-disk format, so changing them would make existing data unreadable and break rollback to
-the previous builds. The `X-Paster-Request` and `X-Transfer-Request` headers are still accepted next to `X-Mcp-Pastebin-Request`.
+the previous builds.
 
 ## Bounded-memory authenticated file streams
 

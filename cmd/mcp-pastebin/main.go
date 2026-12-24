@@ -101,16 +101,6 @@ func run(log *slog.Logger) (result error) {
 	} else if n > 0 {
 		log.Info("Unvollständige Datei-Uploads gelöscht", "count", n)
 	}
-	for _, name := range config.ObsoleteEnv() {
-		log.Warn("Einstellung wird ignoriert, die Funktion wurde entfernt", "name", name)
-	}
-	used, shadowed := config.LegacyEnv()
-	for _, name := range used {
-		log.Warn("Bisherige PASTER_/TRANSFER_-Einstellung wird weiter unterstützt; bitte auf MCP_PASTEBIN_ umstellen", "name", name)
-	}
-	for _, name := range shadowed {
-		log.Warn("PASTER_/TRANSFER_-Einstellung wird ignoriert, weil eine Variante mit höherer Priorität gesetzt ist", "name", name)
-	}
 	webConfig := cfg
 	webConfig.MCPToken = ""
 	handler, err := web.New(s, webConfig, log)
