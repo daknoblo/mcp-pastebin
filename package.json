@@ -16,7 +16,7 @@
     "@lezer/highlight": "^1.2.1",
     "codemirror": "^6.0.2",
     "dompurify": "^3.5.2",
-    "html-to-image": "^1.11.13"
+    "html-to-image": "^2.0.1"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.1",
