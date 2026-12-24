@@ -1,6 +1,6 @@
 # mcp-pastebin
 
-[![CI](https://github.com/daknoblo/mcp-pastebin/actions/workflows/ci.yml/badge.svg)](https://github.com/daknoblo/mcp-pastebin/actions/workflows/ci.yml)
+[![Release](https://github.com/daknoblo/mcp-pastebin/actions/workflows/release.yml/badge.svg)](https://github.com/daknoblo/mcp-pastebin/actions/workflows/release.yml)
 [![CodeQL](https://github.com/daknoblo/mcp-pastebin/actions/workflows/codeql.yml/badge.svg)](https://github.com/daknoblo/mcp-pastebin/actions/workflows/codeql.yml)
 [![Go](https://img.shields.io/github/go-mod/go-version/daknoblo/mcp-pastebin)](go.mod)
 [![GHCR](https://img.shields.io/badge/ghcr.io-mcp--pastebin-blue?logo=docker)](https://github.com/users/daknoblo/packages/container/package/mcp-pastebin)
@@ -54,7 +54,7 @@ designed for Docker behind an **HTTPS reverse proxy and Cloudflare Access**.
   (`TEAMS_PART_LIMIT` in `teams-model.js`), each headed `(Teil n/m)`; part 1 is
   copied at once and numbered buttons under the button copy the others.
 - **Multiple files per entry**, drag and drop, progress and resumable 50-MiB
-  upload chunks. Files up to **5 GiB each** by default, without exceeding
+  upload chunks that continue on their own after a short interruption. Files up to **5 GiB each** by default, without exceeding
   Cloudflare's 100-MB request limit. Downloads always use attachment disposition
   and the original filename.
 - **Encryption at rest** for contents, titles, filenames and files: Argon2id
@@ -107,7 +107,9 @@ designed for Docker behind an **HTTPS reverse proxy and Cloudflare Access**.
 - **MCP for agents** (optional, off by default): AI agents can search, read and create
   entries and upload files up to about 5.95 MiB through the [mcp-gateway](https://github.com/daknoblo/mcp-gateway);
   see [MCP für Agenten](#mcp-für-agenten).
-- The footer shows the build version (`vX.Y.Z`, or channel and short commit).
+- **Backup while running**: a consistent, encrypted archive from the settings page or
+  `GET /api/backup`; see [installation](docs/installation.md#backups-restore-and-updates).
+- The footer shows the version (`vX.Y.Z`; builds outside `main` add channel and short commit).
 - Embedded, self-hosted JS/CSS, no CDN or external runtime services.
   Strict script CSP, same-origin mutation protection, security headers,
   validated random IDs and a distroless Docker image with a non-root app.
@@ -175,7 +177,7 @@ See the [image/app defaults](docs/configuration.md).
 
 Images are published to `ghcr.io/daknoblo/mcp-pastebin`: `latest` from `main`, `dev`
 (plus immutable `sha-dev-…` tags) only from `develop`, version tags `X.Y.Z`, `X.Y`
-(also accepting `vX.Y.Z` Git tags) and immutable `sha-…` tags. The former packages
+for every new number in `internal/version/VERSION` on `main`, and immutable `sha-…` tags. The former packages
 `ghcr.io/daknoblo/transfer` and `ghcr.io/daknoblo/paster` are no longer updated; their existing images stay available
 for rollback. Production should pin a release or digest. Linux amd64 and arm64 are supported.
 
@@ -312,7 +314,7 @@ permission commands.
 ## Scope and limitations
 
 This is a personal MVP, not a multi-user file service. There are no users,
-public shares, file previews, editing of saved text entries or automatic
+public shares, file previews or automatic
 passphrase rotation. If you enable AI titles, the first ~4,000 characters of new
 text are sent to the endpoint you configured; leave it disabled for content that
 must not leave your server. Search decrypts metadata into process memory at startup;

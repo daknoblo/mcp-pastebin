@@ -533,8 +533,11 @@ async function loadEntry(id) {
   $("detail-type").textContent = typeNames[entry.type];
   $("detail-meta").textContent = `Erstellt am ${date(entry.created)}${entry.modified ? ` · Geändert am ${date(entry.modified)}` : ""} · ${entry.expires ? `Läuft ab: ${date(entry.expires)}` : "Wird nie automatisch gelöscht"}`;
   $("detail-content").hidden = entry.type === "files" && !entry.content;
-  $("rendered").className = `rendered ${entry.type === "text" ? "plain" : entry.type}`;
-  if (entry.type === "text") $("rendered").textContent = entry.content;
+  // The server sends no HTML for very large source code: highlighted it would grow about 25-fold.
+  const plain = entry.type === "text" || (entry.type === "code" && !entry.html);
+  $("rendered").className = `rendered ${plain ? "plain" : entry.type}`;
+  $("plain-hint").hidden = !(entry.type === "code" && plain && entry.content);
+  if (plain) $("rendered").textContent = entry.content;
   else $("rendered").innerHTML = DOMPurify.sanitize(entry.html);
   $("copy-source").hidden = !["code", "markdown", "text"].includes(entry.type);
   $("copy-source").textContent = entry.type === "text" ? "Text kopieren" : "Quelltext kopieren";
@@ -551,8 +554,9 @@ async function loadEntry(id) {
   for (const file of entry.files) {
     const row = element("div", "file-row");
     const info = element("div", "file-info");
-    info.append(element("div", "file-name", file.name), element("div", "file-state", file.complete ? bytes(file.size) : `${bytes(file.offset)} von ${bytes(file.size)} · Upload unvollständig`));
-    if (file.complete) {
+    info.append(element("div", "file-name", file.name), element("div", "file-state", file.damaged ? "Beschädigt: Teile fehlen auf dem Server. Sicherung wiederherstellen oder Datei entfernen." : file.complete ? bytes(file.size) : `${bytes(file.offset)} von ${bytes(file.size)} · Upload unvollständig`));
+    if (file.damaged) row.append(info);
+    else if (file.complete) {
       const link = element("a", "button secondary", "Herunterladen");
       link.href = `/api/entries/${entry.id}/files/${file.id}/download`;
       link.download = file.name;
@@ -590,16 +594,50 @@ function sendChunk(entryID, file, blob) {
       $("upload-progress").value = percent;
       $("upload-status").textContent = `${bytes(done)} von ${bytes(file.size)} · ${percent.toFixed(1).replace(".", ",")} %`;
     };
-    xhr.onerror = () => reject(new Error("Verbindung unterbrochen. Originaldatei erneut auswählen, um den Upload fortzusetzen."));
+    xhr.onerror = () => reject(retryable("Verbindung unterbrochen. Originaldatei erneut auswählen, um den Upload fortzusetzen."));
     xhr.onabort = () => reject(new Error("Upload pausiert. Bereits bestätigte Chunks bleiben gespeichert; Originaldatei zum Fortsetzen erneut auswählen."));
     xhr.onload = () => {
       let data;
-      try { data = JSON.parse(xhr.responseText); } catch { reject(new Error(`Ungültige Upload-Antwort (HTTP ${xhr.status}).`)); return; }
-      if (xhr.status < 200 || xhr.status >= 300) reject(new Error(data.error || `Upload fehlgeschlagen (HTTP ${xhr.status}).`));
+      const temporary = xhr.status === 409 || xhr.status === 429 || xhr.status >= 500;
+      const fail = text => reject(temporary ? retryable(text) : new Error(text));
+      try { data = JSON.parse(xhr.responseText); } catch { fail(`Ungültige Upload-Antwort (HTTP ${xhr.status}).`); return; }
+      if (xhr.status < 200 || xhr.status >= 300) fail(data.error || `Upload fehlgeschlagen (HTTP ${xhr.status}).`);
       else resolve(data);
     };
     xhr.send(blob);
   });
+}
+
+const retryable = text => Object.assign(new Error(text), { retryable: true });
+const RETRY_DELAYS = [1000, 3000, 10000, 30000, 60000];
+let wakeUpload = () => {};
+function pauseBeforeRetry(delay) {
+  return new Promise(resolve => {
+    const timer = setTimeout(resolve, delay);
+    wakeUpload = () => { clearTimeout(timer); resolve(); };
+  });
+}
+// Sends the rest of a file. After an interruption the server's offset decides where to go on: the
+// last chunk may have arrived although its answer was lost. Progress resets the attempts.
+async function sendFile(entryID, file, original) {
+  for (let attempt = 0; file.offset < file.size;) {
+    if (paused) throw new Error("Upload pausiert. Dateien zum Fortsetzen erneut auswählen.");
+    try {
+      file = await sendChunk(entryID, file, original.slice(file.offset, Math.min(file.size, file.offset + config.chunk_size)));
+      attempt = 0;
+    } catch (error) {
+      if (!error.retryable || paused || attempt >= RETRY_DELAYS.length) throw error;
+      const delay = RETRY_DELAYS[attempt++];
+      $("upload-status").textContent = `Verbindung unterbrochen. Neuer Versuch in ${delay / 1000} s (${attempt} von ${RETRY_DELAYS.length}) …`;
+      await pauseBeforeRetry(delay);
+      const latest = await api(`/api/entries/${entryID}`).catch(() => null);
+      const current = latest?.files.find(f => f.id === file.id);
+      if (latest && !current) throw new Error("Die Datei wurde inzwischen entfernt.");
+      if (current && current.offset > file.offset) attempt = 0;
+      file = current || file;
+    }
+  }
+  return file;
 }
 
 async function uploadFiles(files) {
@@ -617,13 +655,10 @@ async function uploadFiles(files) {
     for (const original of files) {
       if (paused) throw new Error("Upload pausiert. Dateien zum Fortsetzen erneut auswählen.");
       const latest = await api(`/api/entries/${entryID}`);
-      let file = latest.files.find(f => !f.complete && f.name === original.name && f.size === original.size && f.last_modified === original.lastModified);
+      let file = latest.files.find(f => !f.complete && !f.damaged && f.name === original.name && f.size === original.size && f.last_modified === original.lastModified);
       if (!file) file = await api(`/api/entries/${entryID}/files`, { method: "POST", body: { name: original.name, size: original.size, last_modified: original.lastModified } });
       $("upload-title").textContent = original.name;
-      while (file.offset < file.size) {
-        if (paused) throw new Error("Upload pausiert. Dateien zum Fortsetzen erneut auswählen.");
-        file = await sendChunk(entryID, file, original.slice(file.offset, Math.min(file.size, file.offset + config.chunk_size)));
-      }
+      file = await sendFile(entryID, file, original);
       if (paused) throw new Error("Upload pausiert. Dateien zum Fortsetzen erneut auswählen.");
       await api(`/api/entries/${entryID}/files/${file.id}/complete`, { method: "POST" });
     }
@@ -1033,7 +1068,7 @@ async function loadSettings() {
   renderAI(ai);
   $("ai-result").textContent = "";
   const section = location.hash.slice(1);
-  if (["ki", "gruppen"].includes(section)) $(section).scrollIntoView();
+  if (["ki", "gruppen", "sicherung"].includes(section)) $(section).scrollIntoView();
   // The first visit in Foundry mode reads the deployments from Azure on its own.
   if (ai.mode === "foundry" && !ai.foundry.error && !ai.foundry.refreshed_at) await refreshDeployments().catch(handleError);
 }
@@ -1184,7 +1219,7 @@ async function start() {
     await navigator.clipboard.writeText($("rendered").innerText);
     notice("Nur Text wurde kopiert.");
   }));
-  $("pause-upload").addEventListener("click", () => { paused = true; activeXHR?.abort(); });
+  $("pause-upload").addEventListener("click", () => { paused = true; activeXHR?.abort(); wakeUpload(); });
   window.addEventListener("beforeunload", event => { if (uploading) { event.preventDefault(); event.returnValue = ""; } });
   window.addEventListener("popstate", task(route));
   await route();

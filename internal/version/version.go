@@ -1,28 +1,33 @@
+// Package version holds the release number. The file VERSION next to it is the
+// only place where it is written; the release workflow reads the same file.
 package version
 
 import (
-	"regexp"
+	_ "embed"
 	"runtime/debug"
 	"strings"
 )
 
+//go:embed VERSION
+var number string
+
+// Set by the image build. Channel is empty for releases from main.
 var (
-	Version = "dev"
+	Channel = "dev"
 	Commit  = "unknown"
 	Date    = "unknown"
 )
 
-var semver = regexp.MustCompile(`^v?\d+\.\d+\.\d+([-+].+)?$`)
+// Number returns the release number as vX.Y.Z.
+func Number() string { return "v" + strings.TrimSpace(number) }
 
-// Display returns the string shown in the footer: release builds show the tag
-// (v1.2.3); channel and local builds show the channel and a short commit SHA.
-func Display() string {
-	return display(Version, Commit, vcsRevision())
-}
+// Display returns the string shown in the footer and the log: the release number,
+// for builds outside main followed by the channel and a short commit SHA.
+func Display() string { return display(Number(), Channel, Commit, vcsRevision()) }
 
-func display(version, commit, vcs string) string {
-	if semver.MatchString(version) {
-		return "v" + strings.TrimPrefix(version, "v")
+func display(number, channel, commit, vcs string) string {
+	if channel == "" {
+		return number
 	}
 	if commit == "" || commit == "unknown" {
 		commit = vcs
@@ -30,10 +35,7 @@ func display(version, commit, vcs string) string {
 	if len(commit) > 7 {
 		commit = commit[:7]
 	}
-	if commit == "" || commit == "unknown" {
-		return version
-	}
-	return version + " · " + commit
+	return strings.TrimSpace(number + " · " + channel + " " + commit)
 }
 
 // vcsRevision covers plain `go build` binaries that carry no linker flags.

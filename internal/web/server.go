@@ -102,6 +102,7 @@ func New(s *store.Store, cfg config.Config, log *slog.Logger, opts ...Option) (h
 	mux.HandleFunc("POST /api/settings/ai/test", srv.testAI)
 	mux.HandleFunc("POST /api/settings/ai/deployments", srv.refreshDeployments)
 	mux.HandleFunc("POST /api/title", srv.title)
+	mux.HandleFunc("GET /api/backup", srv.backup)
 	mux.HandleFunc("GET /raw/{id}", srv.raw)
 	mux.HandleFunc("GET /download/{id}", srv.download)
 	mux.HandleFunc("GET /{$}", srv.page)
@@ -113,12 +114,19 @@ func New(s *store.Store, cfg config.Config, log *slog.Logger, opts ...Option) (h
 func (s *Server) middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
+		recorder := &statusRecorder{ResponseWriter: w}
+		w = recorder
+		defer s.logRequest(recorder, r, start)
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'")
+		if !accessAllowed(r) {
+			s.fail(w, r, http.StatusForbidden, "Dieser Zugang ist nur für die Erreichbarkeitsprüfung freigegeben", nil)
+			return
+		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			origin := r.Header.Get("Origin")
 			validOrigin := true
@@ -134,15 +142,48 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 			}
 		}
 		next.ServeHTTP(w, r)
-		if r.URL.Path != "/healthz" && !strings.HasPrefix(r.URL.Path, "/static/") {
-			// Cloudflare's header is used only for diagnostics, never authorization.
-			ip := r.Header.Get("CF-Connecting-IP")
-			if net.ParseIP(ip) == nil {
-				ip, _, _ = net.SplitHostPort(r.RemoteAddr)
-			}
-			s.log.Info("HTTP", "method", r.Method, "path", r.URL.Path, "client_ip", ip, "duration", time.Since(start))
-		}
+		recorder.finished = true
 	})
+}
+
+// statusRecorder remembers the status for the log. Unwrap keeps deadlines working.
+type statusRecorder struct {
+	http.ResponseWriter
+	status   int
+	finished bool
+}
+
+func (w *statusRecorder) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func (w *statusRecorder) WriteHeader(status int) {
+	if w.status == 0 {
+		w.status = status
+	}
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *statusRecorder) Write(b []byte) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	return w.ResponseWriter.Write(b)
+}
+
+// logRequest writes one line per request. Health checks, assets and the plain
+// start page are left out: monitors fetch the page every few minutes, and a real
+// visit shows up through its API calls.
+func (s *Server) logRequest(w *statusRecorder, r *http.Request, start time.Time) {
+	aborted := !w.finished && w.status < 400
+	if !aborted && w.status < 400 && (r.URL.Path == "/healthz" || r.URL.Path == "/" || strings.HasPrefix(r.URL.Path, "/static/")) {
+		return
+	}
+	// Cloudflare's header is used only for diagnostics, never authorization.
+	ip := r.Header.Get("CF-Connecting-IP")
+	if net.ParseIP(ip) == nil {
+		ip, _, _ = net.SplitHostPort(r.RemoteAddr)
+	}
+	s.log.Info("HTTP", "method", r.Method, "path", r.URL.Path, "status", w.status, "aborted", aborted,
+		"client_ip", ip, "duration_ms", time.Since(start).Milliseconds())
 }
 
 func (s *Server) page(w http.ResponseWriter, r *http.Request) {
@@ -184,7 +225,7 @@ func (s *Server) storeError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		s.fail(w, r, 404, err.Error(), nil)
-	case errors.Is(err, store.ErrConflict):
+	case errors.Is(err, store.ErrConflict), errors.Is(err, store.ErrDamaged):
 		s.fail(w, r, 409, err.Error(), nil)
 	case errors.Is(err, store.ErrInvalid):
 		s.fail(w, r, 400, err.Error(), nil)
@@ -218,7 +259,7 @@ func (s *Server) settings(w http.ResponseWriter, _ *http.Request) {
 		"max_file_size": s.config.MaxFileSize,
 		"chunk_size":    config.ChunkSize,
 		"max_content":   config.MaxContentSize,
-		"version":       version.Version,
+		"version":       version.Number(),
 		"version_label": version.Display(),
 	})
 }
@@ -483,6 +524,10 @@ func (s *Server) downloadFile(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, f := range e.Files {
 		if f.ID == r.PathValue("file") && f.Complete {
+			if f.Damaged {
+				s.storeError(w, r, store.ErrDamaged)
+				return
+			}
 			w.Header().Set("Content-Type", "application/octet-stream")
 			w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": f.Name}))
 			w.Header().Set("Content-Length", strconv.FormatInt(f.Size, 10))
@@ -496,4 +541,17 @@ func (s *Server) downloadFile(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.fail(w, r, 404, "Vollständig hochgeladene Datei nicht gefunden", nil)
+}
+
+// backup streams a consistent copy of the data directory. Its contents stay
+// encrypted, so the archive is as safe as the volume itself.
+func (s *Server) backup(w http.ResponseWriter, r *http.Request) {
+	name := "mcp-pastebin-" + time.Now().Format("2006-01-02-1504") + ".tar"
+	w.Header().Set("Content-Type", "application/x-tar")
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
+	if err := s.store.Backup(w); err != nil {
+		s.log.Error("Sicherung abgebrochen", "error", err)
+		// The connection must break: a truncated archive may not look complete.
+		panic(http.ErrAbortHandler)
+	}
 }

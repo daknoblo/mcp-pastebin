@@ -493,7 +493,7 @@ test("AI setup is easy to find: settings link with text and section navigation",
 
   await page.goto("/einstellungen");
   const nav = page.getByRole("navigation", { name: "Abschnitte der Einstellungen" });
-  await expect(nav.getByRole("link")).toHaveText(["KI", "Gruppen"]);
+  await expect(nav.getByRole("link")).toHaveText(["KI", "Gruppen", "Sicherung"]);
   await nav.getByRole("link", { name: "Gruppen" }).click();
   await expect(page.getByRole("heading", { name: "Gruppen", exact: true })).toBeInViewport();
   await expect(page).toHaveURL(/#gruppen$/);
@@ -569,7 +569,7 @@ test("AI title falls back silently to the first meaningful line when the endpoin
 
 test("footer shows the build version", async ({ page }) => {
   await page.goto("/");
-  await expect(page.locator("footer")).toContainText(/mcp-pastebin (v\d+\.\d+\.\d+|dev|latest)/);
+  await expect(page.locator("footer")).toContainText(/mcp-pastebin v\d+\.\d+\.\d+/);
 });
 
 test("format detection: prose, Markdown and code are recognised, HTML paste becomes rich text, a manual choice wins", async ({ page, request }) => {
@@ -1260,4 +1260,62 @@ test("list rows show a bold relative creation date with the exact date as toolti
   await page.goto(`/entry/${entry.id}`);
   await expect(page.locator("#detail-meta")).toContainText(`Erstellt am ${exact}`);
   await api(request, "DELETE", `/api/entries/${entry.id}`);
+});
+
+test("an interrupted upload continues on its own, also when only the answer was lost", async ({ page, request }) => {
+  await page.goto("/?neu");
+  await page.getByLabel("Titel (optional)").fill("Wackelige Leitung");
+  await page.getByRole("combobox", { name: "Format", exact: true }).selectOption("files");
+  await page.locator("#new-file-input").setInputFiles([
+    { name: "a.txt", mimeType: "text/plain", buffer: Buffer.from("erster Inhalt") },
+    { name: "b.txt", mimeType: "text/plain", buffer: Buffer.from("zweiter Inhalt") },
+  ]);
+  let puts = 0;
+  await page.route(/\/files\/[a-f0-9]{32}$/, async route => {
+    if (route.request().method() !== "PUT") return route.continue();
+    puts++;
+    if (puts === 1) return route.abort("connectionreset");
+    if (puts === 3) {
+      await route.fetch(); // the server commits the chunk, the browser never learns about it
+      return route.abort("connectionreset");
+    }
+    return route.continue();
+  });
+  await page.getByRole("button", { name: "Speichern" }).click();
+  await expect(page.locator("#notice")).toContainText("Alle Dateien", { timeout: 15000 });
+  expect(puts).toBe(3);
+  const entry = await (await request.get(`/api/entries/${page.url().split("/").pop()}`)).json();
+  const contents = await Promise.all(entry.files.map(async file => (await request.get(`/api/entries/${entry.id}/files/${file.id}/download`)).text()));
+  expect(contents).toEqual(["erster Inhalt", "zweiter Inhalt"]);
+});
+
+test("pausing ends the wait for the next attempt at once", async ({ page }) => {
+  await page.goto("/?neu");
+  await page.getByRole("combobox", { name: "Format", exact: true }).selectOption("files");
+  await page.locator("#new-file-input").setInputFiles({ name: "a.txt", mimeType: "text/plain", buffer: Buffer.from("x") });
+  await page.route(/\/files\/[a-f0-9]{32}$/, route => route.request().method() === "PUT" ? route.abort("connectionreset") : route.continue());
+  await page.getByRole("button", { name: "Speichern" }).click();
+  await expect(page.locator("#upload-status")).toContainText("Neuer Versuch in 10 s", { timeout: 10000 });
+  await page.locator("#pause-upload").click();
+  await expect(page.locator("#notice")).toContainText("pausiert", { timeout: 2000 });
+  await expect(page.locator("#detail-files")).toContainText("Upload unvollständig");
+});
+
+test("very large source code opens as plain text with a hint", async ({ page, request }) => {
+  const content = "if err != nil { return err }\n".repeat(20000);
+  const large = await api(request, "POST", "/api/entries", { type: "code", language: "go", title: "Riesig", content });
+  await page.goto(`/entry/${large.id}`);
+  await expect(page.locator("#plain-hint")).toBeVisible();
+  expect(await page.locator("#rendered").evaluate(node => node.textContent.length)).toBe(content.length);
+  const small = await api(request, "POST", "/api/entries", { type: "code", language: "go", title: "Klein", content: "package x\n" });
+  await page.goto(`/entry/${small.id}`);
+  await expect(page.locator("#rendered .chroma")).toBeVisible();
+  await expect(page.locator("#plain-hint")).toBeHidden();
+});
+
+test("settings offer the backup as a download", async ({ page }) => {
+  await page.goto("/einstellungen#sicherung");
+  const download = page.waitForEvent("download");
+  await page.getByRole("link", { name: "Sicherung herunterladen" }).click();
+  expect((await download).suggestedFilename()).toMatch(/^mcp-pastebin-\d{4}-\d{2}-\d{2}-\d{4}\.tar$/);
 });

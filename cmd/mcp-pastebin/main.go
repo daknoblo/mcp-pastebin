@@ -28,7 +28,7 @@ func main() {
 	showVersion := flag.Bool("version", false, "Version anzeigen")
 	flag.Parse()
 	if *showVersion {
-		fmt.Printf("mcp-pastebin %s (%s, %s)\n", version.Version, version.Commit, version.Date)
+		fmt.Printf("mcp-pastebin %s (%s, %s)\n", version.Display(), version.Commit, version.Date)
 		return
 	}
 	if *healthcheck {
@@ -84,6 +84,7 @@ func run(log *slog.Logger) (result error) {
 		return err
 	}
 	cfg.Passphrase = ""
+	logOpened(log, cfg.DataDir, s.Opened())
 	defer func() {
 		if err := s.Close(); err != nil {
 			result = errors.Join(result, fmt.Errorf("Datenbank schließen: %w", err))
@@ -159,7 +160,7 @@ func run(log *slog.Logger) (result error) {
 		// Close only interrupts sockets; handlers must finish before SQLite closes.
 		admission.requests.Wait()
 	}()
-	log.Info("mcp-pastebin gestartet", "version", version.Version, "addr", cfg.Addr)
+	log.Info("mcp-pastebin gestartet", "version", version.Display(), "addr", cfg.Addr)
 	if cfg.MCPEnabled {
 		log.Info("MCP aktiv", "addr", cfg.MCPAddr, "path", "/mcp", "readonly", cfg.MCPReadOnly)
 	}
@@ -177,6 +178,20 @@ func run(log *slog.Logger) (result error) {
 	<-shutdownDone
 	background.Wait()
 	return serveErr
+}
+
+// logOpened makes a wrong mount or an incomplete restore visible at once.
+func logOpened(log *slog.Logger, dir string, found store.OpenReport) {
+	if found.New {
+		log.Warn("Neuer, leerer Datenbestand angelegt; bei einer bestehenden Installation sofort stoppen und Mount und Ordner prüfen", "dir", dir)
+	}
+	log.Info("Datenbestand geöffnet", "entries", found.Entries, "files", found.Files)
+	if found.Orphaned > 0 {
+		log.Warn("Dateien ohne Eintrag in der Datenbank beiseitegelegt (blobs/.orphaned); sie werden später gelöscht", "count", found.Orphaned, "days", int(store.OrphanRetention.Hours()/24))
+	}
+	if found.Damaged > 0 {
+		log.Error("Beschädigte Dateien: verschlüsselte Teile fehlen; Sicherung wiederherstellen oder Dateien entfernen", "count", found.Damaged)
+	}
 }
 
 func checkHealth() error {
