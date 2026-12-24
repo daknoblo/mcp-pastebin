@@ -53,7 +53,7 @@ func baseConfig() config.Config {
 	return config.Config{
 		MaxFileSize: config.DefaultMaxFileSize, MCPEnabled: true, MCPToken: testToken, MCPMaxBytes: config.DefaultMCPMaxBytes,
 		MCPMaxBodyBytes: config.DefaultMCPMaxBodyBytes,
-		MCPHosts:        []string{"mcp-pastebin", "paster", "transfer", "localhost", "127.0.0.1", "::1"}, MCPRatePerMinute: 1000,
+		MCPHosts:        []string{"mcp-pastebin", "localhost", "127.0.0.1", "::1"}, MCPRatePerMinute: 1000,
 	}
 }
 
@@ -224,8 +224,7 @@ func TestHostAndOriginChecks(t *testing.T) {
 		want         int
 	}{
 		"allowed host with port": {"mcp-pastebin:8102", "", 200},
-		"previous service name":  {"paster:8102", "", 200},
-		"legacy service name":    {"transfer:8102", "", 200},
+		"former service name":    {"transfer:8102", "", 403},
 		"localhost":              {"localhost:8102", "", 200},
 		"other host":             {"evil.example", "", 403},
 		"other host with port":   {"evil.example:8102", "", 403},
@@ -296,7 +295,7 @@ func TestToolsAndAnnotations(t *testing.T) {
 	for _, name := range []string{"search", "list", "list_groups", "get", "get_file", "create", "upload_file"} {
 		tool, ok := tools[name]
 		if !ok {
-			t.Errorf("tool %q missing (the gateway adds the mcp-pastebin_ prefix)", name)
+			t.Errorf("tool %q missing (the gateway adds the prefix)", name)
 			continue
 		}
 		if strings.HasPrefix(name, "mcp-pastebin_") || strings.HasPrefix(name, "transfer_") || tool.Description == "" {

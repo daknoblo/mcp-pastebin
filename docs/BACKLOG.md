@@ -1,11 +1,10 @@
 # Backlog – mcp-pastebin (früher transfer, dann paster)
 
-> Das Projekt heißt jetzt **mcp-pastebin** (Epic „Umbenennung transfer → paster → mcp-pastebin“, T-107 ff.). Erledigte Einträge,
-> Entscheidungen und Verweise unten behalten den damaligen Namen **transfer** als Geschichte; dort wurde nichts umgeschrieben.
-> Gültig sind `MCP_PASTEBIN_*`, Image `ghcr.io/daknoblo/mcp-pastebin` (`:latest` aus `main`, `:dev` aus `develop`), Gateway-Backend `mcp-pastebin`; die bisherigen
-> `PASTER_*`- und `TRANSFER_*`-Variablen, die Dienstnamen `paster` und `transfer` sowie die Präfixe `paster_*` und `transfer_*` bleiben bis auf Weiteres kompatibel.
+> Das Projekt heißt **mcp-pastebin**. Einträge und Entscheidungen unten behalten den damaligen Namen
+> **transfer** als Geschichte. Gültig sind nur `MCP_PASTEBIN_*`, Image `ghcr.io/daknoblo/mcp-pastebin`
+> und das Gateway-Backend `pastebin` (`http://mcp-pastebin:8102/mcp`).
 
-Stand: 2026-12-18 · Übersicht: relatives, fettes Erstelldatum (T-106) · Übersicht: Erstelldatum über der Größe, kein „Löschen“ je Zeile (T-105) · „Für Teams kopieren“ (T-104) · „Als Bild kopieren“ in Teilbilder unter 10.000 px (T-103) · Foundry-Deployments in der ganzen Ressourcengruppe (T-100) · Foundry-Deployments wie in ai-ui erkannt, GPT-6/5.5/5.6 über Responses (T-99) · Agenten laden Dateien nur noch mit `upload_file` hoch; der frühere Skript-Upload ist zurückgebaut (T-98) · Status: MVP und Betriebsgrundlage fertig, Epic „Organisation & Komfort“ umgesetzt (PR #13), Epic „transfer über MCP“ umgesetzt (PR #15; offen: Owner-Schritte O-3, O-4), Nachbesserung „Gruppen-„+“ und KI über Foundry“ in PR #16, Nachbesserung „Formular-Zeile, Sprache, Seitenbreite“ in PR #18, zwei kleine Rückfragen offen „Gruppen-„+“ und KI über Foundry“ in PR #16, Nachbesserung „Formular-Zeile, Sprache, Seitenbreite“ in PR #18, zwei kleine Rückfragen offen
+Stand: 2026-12-24, Version 2.0.0
 
 ## Ziel
 
@@ -15,7 +14,7 @@ wiederfinden, kopieren und herunterladen – von jedem Gerät, ohne Dienst Dritt
 Kein Teilen mit anderen, kein Konto.
 
 Auslieferung als **Docker-Image** (ghcr.io), gehostet auf dem eigenen VPS hinter
-Cloudflare (Access) und Traefik.
+Cloudflare (Access).
 
 ## Ausgangslage
 
@@ -211,8 +210,8 @@ Epic 3 kann nach T-21 parallel zu Epic 2 laufen.
 
 - [~] **O-1** ~~Cloudflare-Service-Token für den transfer-Hostnamen~~ **entfällt** (E17: cloudflare-config bleibt unverändert).
 - [x] **O-2** ~~`MCP_GATEWAY_CF_CLIENT_ID` / `_SECRET` auf den Macs~~ entfällt mit T-98.
-- [ ] **O-3** Auf dem VPS in `.env`: `MCP_PASTEBIN_MCP_TOKEN` (`openssl rand -hex 32`; ein vorhandenes `TRANSFER_MCP_TOKEN` gilt weiter). Eine alte Zeile `TRANSFER_AGENT_UPLOAD_URL=…` in `.env` und `docker-compose.yml` löschen (T-98).
-- [ ] **O-4** Backend im Gateway eintragen (T-51) und die Clients wie gehabt über das Gateway verwenden. Eine „Upload-Weiterleitung (URL)“ gibt es nicht mehr (T-98).
+- [x] **O-3** Auf dem VPS in `.env`: `MCP_PASTEBIN_MCP_TOKEN` (`openssl rand -hex 32`; ein vorhandenes `TRANSFER_MCP_TOKEN` gilt weiter). Eine alte Zeile `TRANSFER_AGENT_UPLOAD_URL=…` in `.env` und `docker-compose.yml` löschen (T-98).
+- [x] **O-4** Backend im Gateway eintragen (T-51) und die Clients wie gehabt über das Gateway verwenden. Eine „Upload-Weiterleitung (URL)“ gibt es nicht mehr (T-98).
 
 #### Offene Fragen an den Owner (mit Empfehlung)
 
@@ -300,6 +299,10 @@ Owner-Entscheidung: vollständige Umbenennung mit Übergang für bestehende Inst
 - [x] **T-120** Quellcode über 512 KiB ohne Hervorhebung (4 MiB: vorher 10 s, 108 MiB Antwort, fast 700 MB Speicher).
 - [x] **T-121** Browser-Upload setzt nach Unterbrechungen selbst fort (bis zu fünf Versuche ohne Fortschritt).
 - [x] **T-122** Version in `internal/version/VERSION`; eine neue Nummer auf `main` erzeugt Release und Image-Tag (erledigt T-82). Dependabot zielt auf `develop`; Pushes werden nur noch im Release-Lauf geprüft.
+
+### Version 2.0.0: alte Namen entfernt
+
+- [x] **T-123** `TRANSFER_*` und `PASTER_*` werden nicht mehr gelesen; ist noch eine gesetzt, bricht der Start mit klarer Meldung ab. Entfernt sind auch die Netzwerk-Aliase und Hosts `paster` und `transfer` und die Header `X-Paster-Request` und `X-Transfer-Request`. Unverändert bleiben `transfer.db`, die `transfer:`-Kontexte und `TRS1` (Datenformat).
 
 ### Später
 

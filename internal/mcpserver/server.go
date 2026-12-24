@@ -1,11 +1,10 @@
 // Package mcpserver exposes mcp-pastebin to agents as MCP tools over stateless
 // Streamable HTTP. It runs on its own listener, separate from the web UI, and
-// is only started when MCP_PASTEBIN_MCP_TOKEN (or the legacy TRANSFER_MCP_TOKEN) is set.
+// is only started when MCP_PASTEBIN_MCP_TOKEN is set.
 //
 // Tool names carry no namespace: the mcp-gateway prefixes them with the
-// backend name, so the backend "mcp-pastebin" turns "search" into "mcp-pastebin_search"
-// (and the legacy backend "transfer" into "transfer_search"). Never add a
-// prefix here, it would double up.
+// backend name, so the backend "pastebin" turns "search" into "pastebin_search".
+// Never add a prefix here, it would double up.
 package mcpserver
 
 import (

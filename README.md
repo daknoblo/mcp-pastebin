@@ -133,8 +133,7 @@ MCP_PASTEBIN_ADDR=127.0.0.1:8080 MCP_PASTEBIN_DATA_DIR=./data ./bin/mcp-pastebin
 
 Open <http://localhost:8080>. Clipboard APIs work on localhost; elsewhere HTTPS
 is required. On shells without `read -p`, set the secret with your shell's
-equivalent or use `MCP_PASTEBIN_PASSPHRASE_FILE`. The former `PASTER_*` and `TRANSFER_*` variables
-still work (see [Upgrading from transfer or paster](#upgrading-from-transfer-or-paster)).
+equivalent or use `MCP_PASTEBIN_PASSPHRASE_FILE`.
 
 ## Docker
 
@@ -150,7 +149,7 @@ For a new deployment only: back up the passphrase separately; never replace
 an existing passphrase. **Enable Cloudflare Access and protect the origin first.**
 The Compose example binds the host port only to `127.0.0.1:8101`; a same-host
 proxy/tunnel can use that address. A containerized reverse proxy on the external
-`docker_global` network reaches `mcp-pastebin:8080` (the earlier names `paster` and `transfer` stay as network aliases). Use an existing network or create
+`docker_global` network reaches `mcp-pastebin:8080`. Use an existing network or create
 it once as above, and attach your proxy to it. Then run:
 
 ```bash
@@ -178,32 +177,16 @@ See the [image/app defaults](docs/configuration.md).
 Images are published to `ghcr.io/daknoblo/mcp-pastebin`: `latest` from `main`, `dev`
 (plus immutable `sha-dev-…` tags) only from `develop`, version tags `X.Y.Z`, `X.Y`
 for every new number in `internal/version/VERSION` on `main`, and immutable `sha-…` tags. The former packages
-`ghcr.io/daknoblo/transfer` and `ghcr.io/daknoblo/paster` are no longer updated; their existing images stay available
-for rollback. Production should pin a release or digest. Linux amd64 and arm64 are supported.
+`transfer` and `paster` are no longer updated. Production should pin a release or digest. Linux amd64 and arm64 are supported.
 
 See [installation](docs/installation.md) for Cloudflare/origin protection,
 proxy body limits/timeouts, optional passphrase-file permissions, updates and backups.
 
-## Upgrading from transfer or paster
+## Upgrading from versions before 2.0
 
-The project was called *transfer*, then briefly *paster*, and is now **mcp-pastebin**.
-The renames keep existing installations working; nothing inside `./appdata` is
-renamed or migrated (`transfer.db`, `vault.json`, `blobs/` and the encryption
-format stay as they are), so encrypted data, links and uploads survive in place.
-
-- Settings: `MCP_PASTEBIN_<NAME>` replaces `PASTER_<NAME>` and `TRANSFER_<NAME>` one to one
-  (for example `MCP_PASTEBIN_PASSPHRASE`, `MCP_PASTEBIN_MCP_TOKEN`, `MCP_PASTEBIN_DATA_DIR`, each also with
-  `_FILE` where it existed). The old names still work. Priority: `MCP_PASTEBIN_*`, then `PASTER_*`,
-  then `TRANSFER_*`. Secrets (passphrase, MCP token) set to **different** values under several
-  names refuse startup, without printing them. The log lists legacy names in use.
-- An old Compose file (service `transfer` or `paster`, `.env` untouched) works with the new image after changing only
-  the image reference; the gateway keeps reaching `http://transfer:8102/mcp` or `http://paster:8102/mcp`. The new example
-  Compose uses service/container `mcp-pastebin` plus the network aliases `paster` and `transfer`, so all
-  three hostnames work on port 8102, and it reads an old `.env` as is.
-- MCP tool names come from the gateway backend name: backend `transfer` gives
-  `transfer_search`, backend `mcp-pastebin` gives `mcp-pastebin_search`. mcp-pastebin adds no prefix itself.
-
-Step-by-step switch and rollback: [docs/installation.md](docs/installation.md#upgrading-from-transfer-or-paster).
+Settings are only read as `MCP_PASTEBIN_<NAME>`. A former `TRANSFER_<NAME>` or `PASTER_<NAME>` stops the
+start with a message naming the variable: rename it in `.env` and Compose and keep the value. Data stays as
+it is. See [installation](docs/installation.md#upgrading-from-versions-before-20).
 
 ## KI-Titel
 
@@ -267,19 +250,17 @@ bei Zeitüberschreitung (10 s) oder Fehlern wird lokal aus der ersten sinnvollen
 
 ## MCP für Agenten
 
-Mit `MCP_PASTEBIN_MCP_TOKEN` (mindestens 32 Zeichen; die bisherigen `PASTER_MCP_TOKEN` und `TRANSFER_MCP_TOKEN` gelten weiter) startet mcp-pastebin einen **zweiten, nicht
+Mit `MCP_PASTEBIN_MCP_TOKEN` (mindestens 32 Zeichen) startet mcp-pastebin einen **zweiten, nicht
 veröffentlichten Listener** (`:8102`, Pfad `/mcp`, zustandslos, offizielles Go-SDK). Das
-[mcp-gateway](https://github.com/daknoblo/mcp-gateway) trägt es als Backend `mcp-pastebin` ein
-(`http://mcp-pastebin:8102/mcp`, Token = `MCP_PASTEBIN_MCP_TOKEN`); Clients sehen die Tools als
-`mcp-pastebin_search`, `mcp-pastebin_list`, `mcp-pastebin_list_groups`, `mcp-pastebin_get`, `mcp-pastebin_get_file`,
-`mcp-pastebin_create` und `mcp-pastebin_upload_file`. Der Präfix kommt allein aus dem Backend-Namen im Gateway: Bis zur
-Umstellung bleibt das Backend `transfer` (`http://transfer:8102/mcp`, Tools `transfer_*`) bzw. `paster` (`http://paster:8102/mcp`, Tools `paster_*`) gültig, der Dienst ist
-unter allen drei Namen erreichbar. Ohne Token ist MCP aus.
+[mcp-gateway](https://github.com/daknoblo/mcp-gateway) trägt es als Backend `pastebin` ein
+(`http://mcp-pastebin:8102/mcp`, Token = `MCP_PASTEBIN_MCP_TOKEN`). Clients sehen die Tools dann als
+`pastebin_search`, `pastebin_list`, `pastebin_list_groups`, `pastebin_get`, `pastebin_get_file`,
+`pastebin_create` und `pastebin_upload_file`; der Präfix ist der Backend-Name im Gateway. Ohne Token ist MCP aus.
 
 - Agenten dürfen **lesen und anlegen**, nie löschen oder ändern; alle Agenten sehen alle Einträge.
 - Text bis 4 MiB (`MCP_PASTEBIN_MCP_MAX_BYTES`, 1 Mio. Token Kontext ≈ 4 MB Text, Maximum 16 MiB); **Inhalte gehen im Klartext in den Modell-Kontext**
   und in die Protokolle des Clients.
-- Dateien bis ca. 5,95 MiB (abgeleitet aus `MCP_PASTEBIN_MCP_MAX_BODY_BYTES`, Standard 8 MiB wie im Gateway) lädt `mcp-pastebin_upload_file` direkt hoch (Text oder base64 im Aufruf); das Ausgabelimit des Modells begrenzt zusätzlich.
+- Dateien bis ca. 5,95 MiB (abgeleitet aus `MCP_PASTEBIN_MCP_MAX_BODY_BYTES`, Standard 8 MiB wie im Gateway) lädt `pastebin_upload_file` direkt hoch (Text oder base64 im Aufruf); das Ausgabelimit des Modells begrenzt zusätzlich.
   Einen Upload per Skript gibt es nicht mehr: Größere Dateien lädt der Owner selbst über die Weboberfläche hoch, der Agent sagt ihm das.
 - Compose braucht nur `MCP_PASTEBIN_MCP_TOKEN` in der `.env`; Port 8102 bleibt unveröffentlicht.
 

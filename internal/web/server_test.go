@@ -43,20 +43,6 @@ func request(t *testing.T, h http.Handler, method, path, body string) *httptest.
 	return w
 }
 
-func TestLegacyRequestHeadersStillAccepted(t *testing.T) {
-	_, handler := testServer(t)
-	for _, header := range []string{"X-Paster-Request", "X-Transfer-Request"} {
-		r := httptest.NewRequest("POST", "/api/entries", strings.NewReader(`{"type":"text","content":"x"}`))
-		r.Header.Set("Content-Type", "application/json")
-		r.Header.Set(header, "1")
-		w := httptest.NewRecorder()
-		handler.ServeHTTP(w, r)
-		if w.Code == 403 {
-			t.Fatalf("legacy %s header rejected: %d", header, w.Code)
-		}
-	}
-}
-
 func TestExactSourceRawDownloadAndHeaders(t *testing.T) {
 	_, handler := testServer(t)
 	source := "\ufeffpackage main\r\n\t// trailing  \r\n\r\n"
@@ -158,7 +144,7 @@ func TestFileUploadHTTPProtocol(t *testing.T) {
 	path := "/api/entries/" + e.ID + "/files/" + f.ID
 	r := httptest.NewRequest("PUT", path, strings.NewReader("<script>"))
 	r.Header.Set("Upload-Offset", "0")
-	r.Header.Set("X-Transfer-Request", "1")
+	r.Header.Set("X-Mcp-Pastebin-Request", "1")
 	w = httptest.NewRecorder()
 	handler.ServeHTTP(w, r)
 	if w.Code != 200 {
@@ -177,7 +163,7 @@ func TestFileUploadHTTPProtocol(t *testing.T) {
 	r = httptest.NewRequest("PUT", path, strings.NewReader("x"))
 	r.ContentLength = config.ChunkSize + 1
 	r.Header.Set("Upload-Offset", "0")
-	r.Header.Set("X-Transfer-Request", "1")
+	r.Header.Set("X-Mcp-Pastebin-Request", "1")
 	w = httptest.NewRecorder()
 	handler.ServeHTTP(w, r)
 	if w.Code != 400 {

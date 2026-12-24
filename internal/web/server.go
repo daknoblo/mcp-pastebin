@@ -134,9 +134,7 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 				u, err := url.Parse(origin)
 				validOrigin = err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host == r.Host
 			}
-			// X-Paster-Request and X-Transfer-Request are the names from before the renames; clients and scripts may still send them.
-			if !validOrigin || r.Header.Get("Sec-Fetch-Site") == "cross-site" ||
-				(r.Header.Get("X-Mcp-Pastebin-Request") != "1" && r.Header.Get("X-Paster-Request") != "1" && r.Header.Get("X-Transfer-Request") != "1") {
+			if !validOrigin || r.Header.Get("Sec-Fetch-Site") == "cross-site" || r.Header.Get("X-Mcp-Pastebin-Request") != "1" {
 				s.fail(w, r, http.StatusForbidden, "Anfrage wegen fehlendem Same-Origin-Schutz abgelehnt", nil)
 				return
 			}
