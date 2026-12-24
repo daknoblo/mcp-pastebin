@@ -61,3 +61,19 @@ func TestCodeHighlightingAndExtension(t *testing.T) {
 		}
 	}
 }
+
+func TestLargeSourceIsNotHighlighted(t *testing.T) {
+	r := New()
+	line := "if err != nil { return err }\n"
+	small, large := strings.Repeat(line, 10), strings.Repeat(line, MaxHighlight/len(line)+1)
+	if html, err := r.HTML("code", "go", small); err != nil || !strings.Contains(html, "chroma") {
+		t.Fatalf("small source lost its highlighting: %v", err)
+	}
+	if html, err := r.HTML("code", "go", large); err != nil || html != "" {
+		t.Fatalf("large source: %d bytes of HTML, %v", len(html), err)
+	}
+	html, err := r.HTML("markdown", "", "# Titel\n\n```go\n"+large+"```\n")
+	if err != nil || !strings.Contains(html, "<h1") || len(html) > 2*len(large) {
+		t.Fatalf("large fenced code: %d bytes of HTML for %d, %v", len(html), len(large), err)
+	}
+}

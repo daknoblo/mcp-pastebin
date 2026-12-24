@@ -29,6 +29,7 @@ var (
 	ErrNotFound = errors.New("Eintrag oder Datei nicht gefunden")
 	ErrConflict = errors.New("Upload-Position stimmt nicht überein; Status neu laden")
 	ErrInvalid  = errors.New("ungültige Eingabe")
+	ErrDamaged  = errors.New("Datei ist beschädigt: verschlüsselte Teile fehlen; Sicherung wiederherstellen oder Datei entfernen")
 	idPattern   = regexp.MustCompile(`^[a-f0-9]{32}$`)
 )
 
@@ -41,6 +42,8 @@ type File struct {
 	Complete     bool      `json:"complete"`
 	LastModified int64     `json:"last_modified"`
 	Updated      time.Time `json:"updated"`
+	// Damaged is recomputed at every start: committed chunks are missing on disk.
+	Damaged bool `json:"damaged,omitempty"`
 }
 
 type Entry struct {
@@ -75,7 +78,25 @@ type Store struct {
 	entries map[string]Entry
 	groups  map[string]Group
 	maxFile int64
+	opened  OpenReport
+
+	// readers counts running downloads and backups per file ID, so that a
+	// transfer never holds mu while it waits for the network. Files removed
+	// meanwhile (dropped) leave the disk with their last reader.
+	readers map[string]int
+	dropped map[string]bool
 }
+
+// OpenReport tells the operator what Open found in the data directory.
+type OpenReport struct {
+	New      bool // no database existed yet
+	Entries  int
+	Files    int
+	Orphaned int // blob directories or chunks unknown to the database, set aside
+	Damaged  int // files with missing chunks
+}
+
+func (s *Store) Opened() OpenReport { return s.opened }
 
 func ValidID(id string) bool { return idPattern.MatchString(id) }
 
@@ -109,16 +130,25 @@ func Open(dir, passphrase string, maxFile int64) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(filepath.Join(dir, "blobs"), 0o700); err != nil {
-		return nil, err
-	}
 	// The file name predates the rename to mcp-pastebin; existing data directories depend on it.
 	dbPath := filepath.Join(dir, "transfer.db")
+	isNew, err := checkDatabase(dir, dbPath)
+	if err != nil {
+		return nil, err
+	}
 	f, err := os.OpenFile(dbPath, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
 	}
 	if err := f.Close(); err != nil {
+		return nil, err
+	}
+	// Created after the database file: "blobs exists, database missing" therefore
+	// always means lost data and never an interrupted first start.
+	if err := os.MkdirAll(filepath.Join(dir, "blobs"), 0o700); err != nil {
+		return nil, err
+	}
+	if err := removeStaleBackups(dir); err != nil {
 		return nil, err
 	}
 	db, err := sql.Open("sqlite", dbPath)
@@ -138,7 +168,8 @@ func Open(dir, passphrase string, maxFile int64) (*Store, error) {
 		DELETE FROM settings WHERE name='agent';`); err != nil { // limit of the removed script upload
 		return nil, err
 	}
-	s := &Store{db: db, vault: v, dir: dir, lock: lock, entries: map[string]Entry{}, groups: map[string]Group{}, maxFile: maxFile}
+	s := &Store{db: db, vault: v, dir: dir, lock: lock, entries: map[string]Entry{}, groups: map[string]Group{}, maxFile: maxFile,
+		readers: map[string]int{}, dropped: map[string]bool{}, opened: OpenReport{New: isNew}}
 	if err := s.loadGroups(); err != nil {
 		return nil, err
 	}
@@ -198,6 +229,27 @@ func Open(dir, passphrase string, maxFile int64) (*Store, error) {
 	}
 	ok = true
 	return s, nil
+}
+
+// checkDatabase refuses to start with an empty database over existing data. A
+// missing database would otherwise look like a fresh installation.
+func checkDatabase(dir, dbPath string) (isNew bool, err error) {
+	info, err := os.Stat(dbPath)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return false, err
+	}
+	if err == nil && info.Size() > 0 {
+		return false, nil
+	}
+	missing := err != nil
+	blobs, err := os.ReadDir(filepath.Join(dir, "blobs"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return false, err
+	}
+	if (missing && err == nil) || len(blobs) > 0 {
+		return false, errors.New("Datenbank transfer.db fehlt oder ist leer, das Datenverzeichnis enthält aber einen Bestand; vollständige Sicherung wiederherstellen (vault.json, transfer.db und blobs/ gemeinsam)")
+	}
+	return true, nil
 }
 
 func checkDataDir(dir string) error {
@@ -431,7 +483,14 @@ func (s *Store) Delete(ids []string) error {
 	return nil
 }
 
+// remove deletes an entry already persisted as a tombstone. While one of its
+// files is being read the tombstone stays and the next cleanup finishes the job.
 func (s *Store) remove(e Entry) error {
+	for _, f := range e.Files {
+		if s.readers[f.ID] > 0 {
+			return nil
+		}
+	}
 	for _, f := range e.Files {
 		if err := os.RemoveAll(s.fileDir(f.ID)); err != nil {
 			return err
@@ -459,7 +518,7 @@ func (s *Store) Expire(now time.Time) error {
 			}
 		}
 	}
-	return nil
+	return s.purgeOrphans(now)
 }
 
 func (s *Store) Cleanup(ctx context.Context, interval time.Duration, report func(error)) {
@@ -482,11 +541,17 @@ func (s *Store) DiskUsage() (int64, error) {
 	defer s.mu.RUnlock()
 	var size int64
 	err := filepath.WalkDir(s.dir, func(_ string, d os.DirEntry, err error) error {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil // temporary upload files come and go
+		}
 		if err != nil {
 			return err
 		}
 		if !d.IsDir() {
 			info, err := d.Info()
+			if errors.Is(err, os.ErrNotExist) {
+				return nil
+			}
 			if err != nil {
 				return err
 			}
@@ -564,24 +629,46 @@ func (s *Store) findFile(entryID, fileID string, now time.Time) (Entry, int, err
 	return Entry{}, 0, ErrNotFound
 }
 
-func (s *Store) Upload(entryID, fileID string, offset, length int64, r io.Reader, now time.Time) (File, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+// uploadTarget checks that the chunk at offset is the one the file needs next.
+func (s *Store) uploadTarget(entryID, fileID string, offset, length int64, now time.Time) (Entry, int, error) {
 	e, i, err := s.findFile(entryID, fileID, now)
 	if err != nil {
-		return File{}, err
+		return Entry{}, 0, err
 	}
 	f := e.Files[i]
+	if f.Damaged {
+		return Entry{}, 0, ErrDamaged
+	}
 	if f.Complete || f.Offset != offset {
-		return File{}, ErrConflict
+		return Entry{}, 0, ErrConflict
 	}
 	expected := min(config.ChunkSize, f.Size-f.Offset)
 	if length != expected || length <= 0 {
-		return File{}, fmt.Errorf("%w: Chunk muss genau %d Bytes enthalten", ErrInvalid, expected)
+		return Entry{}, 0, fmt.Errorf("%w: Chunk muss genau %d Bytes enthalten", ErrInvalid, expected)
 	}
-	path := s.chunkPath(f.ID, f.Chunks)
-	if err := vault.AtomicWrite(path, func(w io.Writer) error {
-		n, err := s.vault.EncryptStream(w, io.LimitReader(r, length+1), chunkContext(f.ID, f.Chunks))
+	return e, i, nil
+}
+
+// Upload receives one chunk. The body arrives at network speed, so it is
+// encrypted into a temporary file without holding the lock; only the commit is
+// exclusive. If two requests send the same chunk, the first to finish wins.
+func (s *Store) Upload(entryID, fileID string, offset, length int64, r io.Reader, now time.Time) (File, error) {
+	s.mu.Lock()
+	e, i, err := s.uploadTarget(entryID, fileID, offset, length, now)
+	if err != nil {
+		s.mu.Unlock()
+		return File{}, err
+	}
+	number := e.Files[i].Chunks
+	// Created under the lock, so it cannot race the removal of the directory.
+	tmp, err := os.CreateTemp(s.fileDir(fileID), ".pending-")
+	s.mu.Unlock()
+	if err != nil {
+		return File{}, err
+	}
+	defer os.Remove(tmp.Name())
+	if err := vault.WriteSynced(tmp, func(w io.Writer) error {
+		n, err := s.vault.EncryptStream(w, io.LimitReader(r, length+1), chunkContext(fileID, number))
 		if err != nil {
 			return err
 		}
@@ -592,6 +679,15 @@ func (s *Store) Upload(entryID, fileID string, offset, length int64, r io.Reader
 	}); err != nil {
 		return File{}, err
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if e, i, err = s.uploadTarget(entryID, fileID, offset, length, now); err != nil {
+		return File{}, err
+	}
+	if err := vault.CommitFile(tmp.Name(), s.chunkPath(fileID, number)); err != nil {
+		return File{}, err
+	}
+	f := e.Files[i]
 	f.Offset += length
 	f.Chunks++
 	f.Updated = now.UTC()
@@ -632,36 +728,54 @@ func (s *Store) RemoveFile(entryID, fileID string, now time.Time) error {
 	if err := s.persist(e); err != nil {
 		return err
 	}
+	if s.readers[fileID] > 0 {
+		s.dropped[fileID] = true
+		return nil
+	}
 	return os.RemoveAll(s.fileDir(fileID))
 }
 
-// StreamFile holds a read lock so deletion cannot race an active download.
+// acquire marks files as being read; release must follow. Callers hold mu.
+func (s *Store) acquire(ids ...string) {
+	for _, id := range ids {
+		s.readers[id]++
+	}
+}
+
+func (s *Store) release(ids ...string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var result error
+	for _, id := range ids {
+		if s.readers[id]--; s.readers[id] > 0 {
+			continue
+		}
+		delete(s.readers, id)
+		if s.dropped[id] {
+			delete(s.dropped, id)
+			result = errors.Join(result, os.RemoveAll(s.fileDir(id)))
+		}
+	}
+	return result
+}
+
+// StreamFile writes a complete file. A deletion during the transfer hides the
+// entry at once, but its chunks stay until the transfer is over.
 func (s *Store) StreamFile(w io.Writer, entryID, fileID string, now time.Time) error {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	e, i, err := s.findFile(entryID, fileID, now)
+	f, err := s.openFile(entryID, fileID, now)
 	if err != nil {
 		return err
 	}
-	f := e.Files[i]
-	if !f.Complete {
-		return ErrConflict
-	}
 	var total int64
 	for n := range f.Chunks {
-		file, err := os.Open(s.chunkPath(f.ID, n))
-		if err != nil {
-			return err
-		}
-		written, decryptErr := s.vault.DecryptStream(w, file, chunkContext(f.ID, n))
-		closeErr := file.Close()
-		if decryptErr != nil {
-			return decryptErr
-		}
-		if closeErr != nil {
-			return closeErr
-		}
+		written, err := s.streamChunk(w, f.ID, n)
 		total += written
+		if err != nil {
+			return errors.Join(err, s.release(f.ID))
+		}
+	}
+	if err := s.release(f.ID); err != nil {
+		return err
 	}
 	if total != f.Size {
 		return errors.New("entschlüsselte Dateigröße stimmt nicht überein")
@@ -669,59 +783,84 @@ func (s *Store) StreamFile(w io.Writer, entryID, fileID string, now time.Time) e
 	return nil
 }
 
-// Uncommitted encrypted chunks are discarded after a crash. A missing committed
-// chunk is an error, never a successful but incomplete download.
-func (s *Store) recoverBlobs() error {
-	files := map[string]File{}
-	for _, e := range s.entries {
-		if !e.Deleted {
-			for _, f := range e.Files {
-				files[f.ID] = f
-			}
-		}
-	}
-	dirs, err := os.ReadDir(filepath.Join(s.dir, "blobs"))
+// openFile checks that a file can be read and acquires it.
+func (s *Store) openFile(entryID, fileID string, now time.Time) (File, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e, i, err := s.findFile(entryID, fileID, now)
 	if err != nil {
-		return err
+		return File{}, err
 	}
-	for _, dir := range dirs {
-		path := filepath.Join(s.dir, "blobs", dir.Name())
-		f, ok := files[dir.Name()]
-		if !ok {
-			if err := os.RemoveAll(path); err != nil {
-				return err
+	f := e.Files[i]
+	if f.Damaged {
+		return File{}, ErrDamaged
+	}
+	if !f.Complete {
+		return File{}, ErrConflict
+	}
+	s.acquire(f.ID)
+	return f, nil
+}
+
+func (s *Store) streamChunk(w io.Writer, fileID string, n int) (int64, error) {
+	file, err := os.Open(s.chunkPath(fileID, n))
+	if err != nil {
+		return 0, err
+	}
+	written, err := s.vault.DecryptStream(w, file, chunkContext(fileID, n))
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	}
+	return written, err
+}
+
+// errRangeDone stops the decryption once a requested range is complete.
+var errRangeDone = errors.New("Bereich vollständig")
+
+// rangeWriter keeps limit bytes after skipping the first skip bytes.
+type rangeWriter struct {
+	skip  int64
+	limit int
+	buf   []byte
+}
+
+func (w *rangeWriter) Write(b []byte) (int, error) {
+	n := len(b)
+	skipped := min(w.skip, int64(n))
+	w.skip -= skipped
+	b = b[skipped:]
+	w.buf = append(w.buf, b[:min(len(b), w.limit-len(w.buf))]...)
+	if len(w.buf) == w.limit {
+		return n, errRangeDone
+	}
+	return n, nil
+}
+
+// ReadFileRange returns at most limit bytes of a complete file from offset on.
+// Only authenticated frames are returned; decryption starts at the chunk that
+// holds offset.
+func (s *Store) ReadFileRange(entryID, fileID string, offset int64, limit int, now time.Time) ([]byte, error) {
+	f, err := s.openFile(entryID, fileID, now)
+	if err != nil {
+		return nil, err
+	}
+	w := &rangeWriter{skip: offset % config.ChunkSize, limit: int(min(int64(limit), max(0, f.Size-offset)))}
+	w.buf = make([]byte, 0, w.limit)
+	if w.limit > 0 {
+		for n := int(offset / config.ChunkSize); n < f.Chunks; n++ {
+			if _, err = s.streamChunk(w, f.ID, n); err != nil {
+				break
 			}
-			continue
-		}
-		children, err := os.ReadDir(path)
-		if err != nil {
-			return err
-		}
-		wanted := map[string]bool{}
-		for n := range f.Chunks {
-			wanted[filepath.Base(s.chunkPath(f.ID, n))] = true
-		}
-		for _, child := range children {
-			if !wanted[child.Name()] {
-				if err := os.Remove(filepath.Join(path, child.Name())); err != nil {
-					return err
-				}
-			} else {
-				delete(wanted, child.Name())
-			}
-		}
-		if len(wanted) != 0 {
-			return fmt.Errorf("Datei %s hat fehlende verschlüsselte Chunks; Sicherung wiederherstellen", f.ID)
-		}
-		delete(files, f.ID)
-	}
-	for _, f := range files {
-		if f.Chunks != 0 {
-			return fmt.Errorf("verschlüsselte Datei %s fehlt; Sicherung wiederherstellen", f.ID)
-		}
-		if err := os.MkdirAll(s.fileDir(f.ID), 0o700); err != nil {
-			return err
 		}
 	}
-	return nil
+	if errors.Is(err, errRangeDone) {
+		err = nil
+	}
+	if err := errors.Join(err, s.release(f.ID)); err != nil {
+		return nil, err
+	}
+	if len(w.buf) != w.limit {
+		return nil, errors.New("entschlüsselte Dateigröße stimmt nicht überein")
+	}
+	return w.buf, nil
 }

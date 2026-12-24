@@ -23,7 +23,7 @@ an old `PASTER_PASSPHRASE` or `TRANSFER_PASSPHRASE` there as well.
 | `MCP_PASTEBIN_CLEANUP_INTERVAL` | `1m` | app default | Interval for deletion of expired entries; minimum `1s`. Expired entries become inaccessible immediately and are also removed at startup. |
 | `MCP_PASTEBIN_MCP_TOKEN` | unset (MCP off) | unset | Bearer token of the MCP endpoint, at least 32 visible ASCII characters (`openssl rand -hex 32`); shorter fails startup. **Without it there is no MCP listener.** Also `MCP_PASTEBIN_MCP_TOKEN_FILE`; not both. Legacy: `PASTER_MCP_TOKEN[_FILE]`, `TRANSFER_MCP_TOKEN[_FILE]`. See [MCP](mcp.md). |
 | `MCP_PASTEBIN_MCP_ADDR` | `:8102` | app default | Address of the second, unpublished MCP listener (path `/mcp`). Never publish this port. |
-| `MCP_PASTEBIN_MCP_MAX_BYTES` | `4194304` (4 MiB) | app default | Maximum text bytes read or created through MCP and read by `get_file` (1 to 16777216). 1M tokens of context are roughly 4 MB of text; created entries are additionally capped at 10 MiB. |
+| `MCP_PASTEBIN_MCP_MAX_BYTES` | `4194304` (4 MiB) | app default | Maximum text bytes created, and maximum bytes read per call by `get` and `get_file` (1 to 16777216); longer content is read in parts. 1M tokens of context are roughly 4 MB of text; created entries are additionally capped at 10 MiB. |
 | `MCP_PASTEBIN_MCP_MAX_BODY_BYTES` | `8388608` (8 MiB) | app default | Request body limit of the MCP listener, matching the mcp-gateway (1 to 67108864). Must be at least `MCP_PASTEBIN_MCP_MAX_BYTES` plus 64 KiB, otherwise startup fails. `upload_file` accepts raw files up to `(limit − 64 KiB) / 4 × 3` bytes (6242304 at 8 MiB). |
 | `MCP_PASTEBIN_MCP_READONLY` | `0` | app default | `1` removes the write tools `create` and `upload_file`. |
 | `MCP_PASTEBIN_MCP_RATE_LIMIT` | `120` | app default | MCP requests per minute across all clients. |
@@ -77,7 +77,8 @@ and database close in less than eight seconds, within Docker's default ten secon
 
 `CF-Connecting-IP` is parsed as an IP address for HTTP logs only, with the direct
 remote address as fallback. It is never authentication, authorization, a
-trusted proxy decision or a rate-limit bypass. Logs omit request bodies, search
+trusted proxy decision or a rate-limit bypass. HTTP lines carry status and
+`duration_ms`; successful requests for `/`, `/healthz` and assets are not logged. Logs omit request bodies, search
 queries, passphrases, titles and filenames.
 
 `mcp-pastebin -version` prints linker-supplied version/commit/date.

@@ -22,12 +22,12 @@ func ParseExpires(value string, now time.Time) (*time.Time, error) {
 	} else {
 		parsed, err := time.Parse(time.RFC3339, value)
 		if err != nil {
-			return nil, userError("expires muss ein RFC-3339-Zeitpunkt (z. B. 2026-12-31T18:00:00+01:00) oder eine relative Dauer wie 30m, 12h, 7d oder 2w sein; leer = nie")
+			return nil, userError{"expires", "expires muss ein RFC-3339-Zeitpunkt (z. B. 2026-12-31T18:00:00+01:00) oder eine relative Dauer wie 30m, 12h, 7d oder 2w sein; leer = nie"}
 		}
 		t = parsed
 	}
 	if !t.After(now) {
-		return nil, userError("expires muss in der Zukunft liegen")
+		return nil, userError{"expires_past", "expires muss in der Zukunft liegen"}
 	}
 	t = t.UTC()
 	return &t, nil

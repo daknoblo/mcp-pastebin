@@ -362,7 +362,7 @@ type listOut struct {
 		Expires                                *time.Time
 	}
 	TotalMatches int `json:"total_matches"`
-	Note         string
+	NextOffset   int `json:"next_offset"`
 }
 
 func TestSearchAndListReturnSummariesOnly(t *testing.T) {
@@ -402,7 +402,7 @@ func TestSearchAndListReturnSummariesOnly(t *testing.T) {
 		t.Fatalf("list must start with the newest: %#v", out)
 	}
 	callTool(t, s, "list", map[string]any{"order": "asc", "limit": 2}, &out)
-	if len(out.Entries) != 2 || out.TotalMatches != 3 || out.Note == "" || out.Entries[0].Title == "Code" {
+	if len(out.Entries) != 2 || out.TotalMatches != 3 || out.NextOffset != 2 || out.Entries[0].Title == "Code" {
 		t.Fatalf("limit and order: %#v", out)
 	}
 	for name, args := range map[string]map[string]any{
@@ -481,8 +481,8 @@ func TestGetTruncatesVisiblyAtRuneBoundaries(t *testing.T) {
 	s := e.session()
 	var out GetOutput
 	callTool(t, s, "get", map[string]any{"id": entry.ID}, &out)
-	if !out.Truncated || out.TotalBytes != len(content) || len(out.Content) != 100 || !strings.HasPrefix(content, out.Content) || out.Note == "" {
-		t.Fatalf("truncation: truncated=%v total=%d len=%d note=%q", out.Truncated, out.TotalBytes, len(out.Content), out.Note)
+	if !out.Truncated || out.TotalBytes != len(content) || len(out.Content) != 100 || !strings.HasPrefix(content, out.Content) || out.NextOffset != 100 {
+		t.Fatalf("truncation: truncated=%v total=%d len=%d next=%d", out.Truncated, out.TotalBytes, len(out.Content), out.NextOffset)
 	}
 	callTool(t, s, "get", map[string]any{"id": entry.ID, "max_bytes": 11}, &out)
 	if len(out.Content) != 10 || !strings.HasPrefix(content, out.Content) {
@@ -551,11 +551,6 @@ func TestGetListsFilesAndGetFileReadsSmallOnes(t *testing.T) {
 	callTool(t, s, "get_file", map[string]any{"id": entry.ID, "file_id": big.ID}, &f)
 	if f.Content != "" || f.File.Size != 65 || f.Note == "" {
 		t.Fatalf("file above the limit must give metadata and a note only: %#v", f)
-	}
-	f = GetFileOutput{}
-	callTool(t, s, "get_file", map[string]any{"id": entry.ID, "file_id": text.ID, "max_bytes": 3}, &f)
-	if f.Content != "" || f.Note == "" {
-		t.Fatalf("max_bytes: %#v", f)
 	}
 	if msg := callTool(t, s, "get_file", map[string]any{"id": entry.ID, "file_id": partial.ID}, nil); !strings.Contains(msg, "noch nicht vollständig") {
 		t.Fatalf("incomplete file: %q", msg)
@@ -642,8 +637,8 @@ func TestCreateDefaultsAndValidation(t *testing.T) {
 		"unknown group":    {map[string]any{"content": "x", "group": "Gibt es nicht"}, "Gruppe existiert nicht"},
 		"bad expiry":       {map[string]any{"content": "x", "expires": "bald"}, "expires"},
 		"past expiry":      {map[string]any{"content": "x", "expires": "2020-01-01T00:00:00Z"}, "Zukunft"},
-		"rich type":        {map[string]any{"content": "x", "type": "rich"}, "type muss"},
-		"files type":       {map[string]any{"content": "x", "type": "files"}, "type muss"},
+		"rich type":        {map[string]any{"content": "x", "type": "rich"}, "text code markdown"},
+		"files type":       {map[string]any{"content": "x", "type": "files"}, "text code markdown"},
 		"language on text": {map[string]any{"content": "x", "language": "go"}, "language"},
 		"long title":       {map[string]any{"content": "x", "title": strings.Repeat("t", 1025)}, "1024"},
 	} {
@@ -729,7 +724,7 @@ func TestAuditLogHasNoContents(t *testing.T) {
 	if _, ok := first["duration_ms"]; !ok {
 		t.Fatalf("audit line without duration: %v", first)
 	}
-	if last := calls[4]; last["outcome"] != "error" || last["error_kind"] != "invalid" {
+	if last := calls[4]; last["outcome"] != "error" || last["error_kind"] != "invalid" || last["reason"] != "group_unknown" {
 		t.Fatalf("failed call: %v", last)
 	}
 }

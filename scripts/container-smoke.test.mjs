@@ -242,6 +242,10 @@ for (const [storage, readOnly] of [["bind", false], ["bind", true], ["named", fa
       assert.equal((await json(base, `${uploadPath}/complete`, {})).complete, true);
       assert.deepEqual(Buffer.from(await (await request(base, `${uploadPath}/download`)).arrayBuffer()), data);
 
+      const backup = Buffer.from(await (await request(base, "/api/backup")).arrayBuffer());
+      assert.ok(backup.length > data.length, `backup is incomplete: ${backup.length} bytes`);
+      assert.ok(!backup.includes("Smoke paste"), "backup contains plaintext");
+
       let interrupted;
       if (readOnly) {
         interrupted = await json(base, `/api/entries/${entry.id}/files`, { name: "interrupted.bin", size: 4096 });
