@@ -12,14 +12,14 @@
     "@codemirror/language": "^6.11.3",
     "@codemirror/language-data": "^6.5.1",
     "@codemirror/state": "^6.5.2",
-    "@codemirror/view": "^6.38.1",
+    "@codemirror/view": "^6.44.3",
     "@lezer/highlight": "^1.2.1",
     "codemirror": "^6.0.2",
-    "dompurify": "^3.3.0",
-    "html-to-image": "^1.11.13"
+    "dompurify": "^3.5.2",
+    "html-to-image": "^2.0.1"
   },
   "devDependencies": {
-    "@playwright/test": "^1.57.0",
-    "esbuild": "^0.25.0"
+    "@playwright/test": "^1.66.1",
+    "esbuild": "^0.28.2"
   }
 }
