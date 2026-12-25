@@ -12,11 +12,11 @@
     "@codemirror/language": "^6.11.3",
     "@codemirror/language-data": "^6.5.1",
     "@codemirror/state": "^6.5.2",
-    "@codemirror/view": "^6.44.3",
+    "@codemirror/view": "^6.44.4",
     "@lezer/highlight": "^1.2.1",
     "codemirror": "^6.0.2",
     "dompurify": "^3.5.2",
-    "html-to-image": "^1.11.13"
+    "html-to-image": "^2.3.2"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.1",
